@@ -1,0 +1,9 @@
+{
+  "chainId": 46630,
+  "deployedAt": "2026-12-16T09:15:17.850Z",
+  "deployer": "0xBb4e986D34c5f22Bce7124DF03DD1f7ff297aBdA",
+  "fromBlock": "165711310",
+  "QuantumVaultFactory": "0xd3f7a2a41074281907bbc2837d153a0d62cc4d57",
+  "QuantumRandomOracle": "0x477d0eb15c93c700a0f7e0cab402e591e79f9565",
+  "QuantumComputeMarket": "0x7be04bc1ad99637fad56d9a3540560d5bf43c608"
+}

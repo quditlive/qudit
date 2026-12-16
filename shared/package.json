@@ -1,0 +1,19 @@
+{
+  "name": "qudit-shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lamport signatures, entropy Merkle tree, OpenQASM parser and IBM Heron transpiler",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/quditlive/qudit.git",
+    "directory": "shared"
+  },
+  "type": "module",
+  "dependencies": {
+    "viem": "2.58.13"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test qsim.test.ts transpile.test.ts"
+  }
+}

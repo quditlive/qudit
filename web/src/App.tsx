@@ -1,0 +1,143 @@
+import { useEffect, useState } from "react";
+import { useWallet } from "./lib/wallet";
+import { CHAINS } from "./lib/chains";
+import { short } from "./lib/format";
+import { Home } from "./pages/Home";
+import { Compute } from "./pages/Compute";
+import { Randomness } from "./pages/Randomness";
+import { Vault } from "./pages/Vault";
+import { Network } from "./pages/Network";
+import { Docs } from "./pages/Docs";
+
+const NAV = [
+  ["compute", "Compute"],
+  ["random", "Randomness"],
+  ["vault", "Vault"],
+  ["network", "Network"],
+  ["docs", "Docs"],
+] as const;
+
+function useRoute() {
+  const get = () => window.location.hash.replace(/^#\/?/, "").split("/")[0] || "home";
+  const [r, setR] = useState(get);
+  useEffect(() => {
+    const on = () => {
+      setR(get());
+      window.scrollTo(0, 0);
+    };
+    window.addEventListener("hashchange", on);
+    return () => window.removeEventListener("hashchange", on);
+  }, []);
+  return r;
+}
+
+export const REPO_URL = "https://github.com/quditlive/qudit";
+
+function Logo() {
+  return (
+    <a href="#/" className="flex items-center gap-2.5">
+      <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden>
+        <circle cx="10" cy="16" r="7.5" fill="none" stroke="var(--color-q)" strokeWidth="2" />
+        <circle cx="16" cy="16" r="7.5" fill="none" stroke="#93c6f1" strokeWidth="2" />
+        <circle cx="22" cy="16" r="7.5" fill="none" stroke="var(--color-v)" strokeWidth="2" />
+      </svg>
+      <span className="text-[15px] font-semibold tracking-tight">Qudit</span>
+    </a>
+  );
+}
+
+function Header({ route }: { route: string }) {
+  const { chain, setChain, account, connect, hasWallet } = useWallet();
+  const [err, setErr] = useState("");
+  return (
+    <header className="sticky top-0 z-30 border-b border-line bg-ink/80 backdrop-blur">
+      <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-5">
+        <Logo />
+        <nav className="hidden items-center gap-1 md:flex">
+          {NAV.map(([k, label]) => (
+            <a
+              key={k}
+              href={`#/${k}`}
+              className={`rounded-md px-2.5 py-1.5 text-sm transition ${route === k ? "bg-panel-2 text-fg" : "text-mute hover:text-fg"}`}
+            >
+              {label}
+            </a>
+          ))}
+        </nav>
+        <div className="ml-auto flex items-center gap-2">
+          <a
+            href={REPO_URL}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Source code on GitHub"
+            className="hidden rounded-lg border border-line-2 p-1.5 text-mute transition hover:text-fg sm:block"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
+              <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
+            </svg>
+          </a>
+          <select
+            value={chain.id}
+            onChange={(e) => setChain(CHAINS.find((c) => c.id === Number(e.target.value))!)}
+            className="rounded-lg border border-line-2 bg-panel px-2 py-1.5 text-xs text-fg"
+            aria-label="Network"
+          >
+            {CHAINS.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          {account ? (
+            <span className="rounded-lg border border-line-2 bg-panel px-2.5 py-1.5 font-mono text-xs text-fg">{short(account)}</span>
+          ) : (
+            <button
+              onClick={() => connect().catch((e) => setErr(e.message))}
+              title={err || (hasWallet ? "" : "No browser wallet detected")}
+              className="rounded-lg bg-fg px-3 py-1.5 text-xs font-medium text-ink hover:bg-q"
+            >
+              Connect wallet
+            </button>
+          )}
+        </div>
+      </div>
+      <nav className="flex gap-1 overflow-x-auto border-t border-line px-3 py-1.5 md:hidden">
+        {NAV.map(([k, label]) => (
+          <a key={k} href={`#/${k}`} className={`shrink-0 rounded-md px-2.5 py-1 text-sm ${route === k ? "bg-panel-2 text-fg" : "text-mute"}`}>
+            {label}
+          </a>
+        ))}
+      </nav>
+    </header>
+  );
+}
+
+function Footer() {
+  return (
+    <footer className="mt-24 border-t border-line">
+      <div className="mx-auto flex max-w-6xl flex-col gap-2 px-5 py-8 text-xs text-dim md:flex-row md:justify-between">
+        <span>
+          Qudit Protocol — open-source quantum infrastructure for Robinhood Chain. Experimental, unaudited software.{" "}
+          <a href={REPO_URL} target="_blank" rel="noreferrer" className="text-mute underline-offset-2 hover:text-fg hover:underline">
+            Source on GitHub
+          </a>
+        </span>
+        <span>Independent project, not affiliated with Robinhood Markets, Inc., IBM or any hardware provider.</span>
+      </div>
+    </footer>
+  );
+}
+
+export function App() {
+  const route = useRoute();
+  const Page = { home: Home, compute: Compute, random: Randomness, vault: Vault, network: Network, docs: Docs }[route] ?? Home;
+  return (
+    <div className="min-h-screen">
+      <Header route={route} />
+      <main className={route === "home" ? "" : "mx-auto max-w-6xl px-5 pt-10"}>
+        <Page />
+      </main>
+      <Footer />
+    </div>
+  );
+}

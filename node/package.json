@@ -1,0 +1,20 @@
+{
+  "name": "qudit-node",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Provider and solver node: IBM QPU entropy, IBM hardware execution",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/quditlive/qudit.git",
+    "directory": "node"
+  },
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file=.env --experimental-strip-types src/index.ts",
+    "test": "node --experimental-strip-types --test test/*.test.ts"
+  },
+  "dependencies": {
+    "viem": "2.58.13"
+  }
+}

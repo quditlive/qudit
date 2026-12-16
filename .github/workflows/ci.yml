@@ -1,0 +1,38 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install
+        run: |
+          for d in shared contracts node web; do (cd $d && npm ci); done
+
+      - name: Contracts — compile with solc 0.8.28 and run the EVM test suite
+        working-directory: contracts
+        run: npm test
+
+      - name: Committed ABIs match the compiled contracts
+        run: git diff --exit-code -- shared/abi
+
+      - name: Shared — circuit parser and IBM transpiler
+        working-directory: shared
+        run: npm test
+
+      - name: Node — entropy pipeline
+        working-directory: node
+        run: npm test
+
+      - name: Web — typecheck and production build
+        working-directory: web
+        run: npm run typecheck && npm run build

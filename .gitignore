@@ -1,0 +1,10 @@
+node_modules/
+.env
+*.env
+!.env.example
+contracts/artifacts/
+contracts/cache/
+web/dist/
+node/data/
+# local devnet deployment is throwaway
+shared/deployments/31337.json

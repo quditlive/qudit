@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ink: #06070a;
+  --color-panel: #0d0f14;
+  --color-panel-2: #12151c;
+  --color-line: #1e222c;
+  --color-line-2: #2a2f3b;
+  --color-fg: #e9ecf2;
+  --color-mute: #8c93a3;
+  --color-dim: #5b6272;
+  --color-q: #7cf0e2; /* qubit cyan */
+  --color-v: #a99bff; /* phase violet */
+  --color-warn: #ffcc66;
+  --color-bad: #ff7a7a;
+  --color-ok: #7ce39a;
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+
+html,
+body {
+  background: var(--color-ink);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-q) 35%, transparent);
+}
+
+.grad-text {
+  background: linear-gradient(90deg, var(--color-q), var(--color-v));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.grid-bg {
+  background-image: linear-gradient(var(--color-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--color-line) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse at 50% 0%, black 30%, transparent 75%);
+}
+
+textarea,
+input,
+select {
+  outline: none;
+}
