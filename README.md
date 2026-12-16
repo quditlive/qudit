@@ -64,8 +64,10 @@ Every transaction below can be checked on the explorers. IBM job ids are recorde
 | Two vault executions with Lamport keys #0 and #1 | testnet | `0xa659896d8bdcd44b60dd6e1f977bad330af610f01f52afd7e836e3f3c268883c`, `0xc5cc689bd6f0d1e12d8d8c7df8d792a7edbbafcf37f0576f2e73022d7493a55a` |
 | 2-of-2 WOTS+ vault executions (v2) | testnet | `0xf53ce1c79b5dd23980aa17a81f764d1655f735b0c1315b3a32f33923cfee26aa`, `0x0f73405c90b37c356bcdfec53b7aa8ae72b626d80dc5024bd7e6e97e25f3e3da` |
 | SLH-DSA recovery verified on chain (1,257,807 gas) | testnet | `0x976f38cbca4fc0c13ad41d11473c6476d06d14b4003a22bf24d158e5ed154503` |
+| Bell-state job #0 on the v2 market: 1000 shots, counts `00:484 11:440 10:70 01:6` | testnet | IBM job `dchi7bks3rfc73b85f20` on `ibm_kingston`, physical qubits 147 and 148 |
+| QAOA job #1: 4-variable ring QUBO, best `1010` at energy -2 (the optimum), 30.3% of shots | testnet | IBM job `dchi7ipkg2os73ei5j70` on `ibm_kingston` |
 
-The 2.1% of `01`/`10` outcomes in the Bell job is real device noise: gate error, readout error and crosstalk. An ideal simulator would return exactly zero.
+The `01`/`10` outcomes in the Bell jobs (2.1% on `ibm_fez`, 7.6% on `ibm_kingston`) are real device noise: gate error, readout error and crosstalk. An ideal simulator would return exactly zero.
 
 ## How it works
 
