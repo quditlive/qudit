@@ -9,6 +9,7 @@ export type EntropyBatch = {
   source: SourceId;
   evidence: string; // published as the batch proofURI, e.g. "ibm:ibm_kingston:job/<id>"
   rawBits: number; // raw bits consumed
+  transcript?: Record<string, unknown>; // source-specific audit record (e.g. ibm-xeb), also summarised in `evidence`
 };
 
 export interface EntropySource {

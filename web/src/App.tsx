@@ -8,12 +8,20 @@ import { Randomness } from "./pages/Randomness";
 import { Vault } from "./pages/Vault";
 import { Network } from "./pages/Network";
 import { Docs } from "./pages/Docs";
+import { Swap } from "./pages/Swap";
+import { Streams } from "./pages/Streams";
+import { Explorer } from "./pages/Explorer";
+import { Faucet } from "./pages/Faucet";
 
 const NAV = [
   ["compute", "Compute"],
   ["random", "Randomness"],
   ["vault", "Vault"],
+  ["swap", "Swap"],
+  ["streams", "Streams"],
   ["network", "Network"],
+  ["explorer", "Explorer"],
+  ["faucet", "Faucet"],
   ["docs", "Docs"],
 ] as const;
 
@@ -130,7 +138,19 @@ function Footer() {
 
 export function App() {
   const route = useRoute();
-  const Page = { home: Home, compute: Compute, random: Randomness, vault: Vault, network: Network, docs: Docs }[route] ?? Home;
+  const Page =
+    {
+      home: Home,
+      compute: Compute,
+      random: Randomness,
+      vault: Vault,
+      swap: Swap,
+      streams: Streams,
+      network: Network,
+      explorer: Explorer,
+      faucet: Faucet,
+      docs: Docs,
+    }[route] ?? Home;
   return (
     <div className="min-h-screen">
       <Header route={route} />

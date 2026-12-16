@@ -8,6 +8,7 @@ import path from "node:path";
 import { keccak256, toBytes, zeroAddress } from "viem";
 import { parseQasm, type Circuit } from "../../shared/qsim.ts";
 import { transpile, samplesToCounts, type IsaResult } from "../../shared/transpile.ts";
+import { bestFromCounts, optimizeAngles, qaoaCircuit, validateQubo, type Qubo } from "../../shared/qaoa.ts";
 import type { Config } from "./config.ts";
 import type { IbmClient } from "./ibm/client.ts";
 
@@ -25,7 +26,78 @@ type Inflight = {
   isaHash: string;
   startedAt: number;
   attempts: number;
+  kind?: "qasm" | "qubo";
+  qaoa?: QaoaInfo;
 };
+
+/** Classical pre-optimisation record for a QUBO job (ideal values from statevector simulation, labelled as such). */
+type QaoaInfo = { p: number; gammas: number[]; betas: number[]; idealExpectation: number; idealOptimumProbability: number; method: string };
+
+export type JobPlan = { kind: "qasm" | "qubo"; circuit: Circuit; shots: number; qubo?: Qubo; qaoa?: QaoaInfo };
+export type JobLimits = { maxQubits: number; maxShots: number; maxQuboVars: number };
+
+/**
+ * Turn a decoded job spec into the circuit to run. Two kinds:
+ *  - OpenQASM:  {"v":1,"qasm":"OPENQASM 3.0; ...","shots":N,"backend":"qpu"}   (kind absent or "qasm")
+ *  - QUBO:      {"kind":"qubo","qubo":{"n":k,"Q":[[...]],"offset"?:c,"labels"?:[...]},"p":1|2,"shots":N}
+ *    QAOA angles are pre-optimised classically (deterministic, so a restart rebuilds the same circuit);
+ *    the circuit itself runs on IBM hardware like any other job. Throws with a human-readable reason.
+ */
+export function buildJob(spec: any, limits: JobLimits): JobPlan {
+  if (!spec || typeof spec !== "object") throw new Error("spec is not a JSON object");
+  if (!(Number.isInteger(spec.shots) && spec.shots >= 1 && spec.shots <= limits.maxShots)) throw new Error("shots out of range");
+  if (spec.kind === "qubo") {
+    const qubo: Qubo = spec.qubo;
+    try {
+      validateQubo(qubo);
+    } catch (e: any) {
+      throw new Error(`bad QUBO: ${e.message}`);
+    }
+    if (qubo.n > limits.maxQuboVars || qubo.n > limits.maxQubits) throw new Error(`${qubo.n} QUBO variables > limit ${Math.min(limits.maxQuboVars, limits.maxQubits)}`);
+    const p = spec.p ?? 1;
+    if (p !== 1 && p !== 2) throw new Error("p must be 1 or 2");
+    const a = optimizeAngles(qubo, p);
+    const circuit = parseQasm(qaoaCircuit(qubo, a.gammas, a.betas));
+    const qaoa: QaoaInfo = { p, gammas: a.gammas, betas: a.betas, idealExpectation: a.expectation, idealOptimumProbability: a.optimumProbability, method: a.method };
+    return { kind: "qubo", circuit, shots: spec.shots, qubo, qaoa };
+  }
+  if (spec.kind !== undefined && spec.kind !== "qasm") throw new Error(`unknown spec kind ${spec.kind}`);
+  if (typeof spec.qasm !== "string") throw new Error("spec has no qasm");
+  let circuit: Circuit;
+  try {
+    circuit = parseQasm(spec.qasm);
+  } catch (e: any) {
+    throw new Error(`bad circuit: ${e.message}`);
+  }
+  if (circuit.numQubits > limits.maxQubits) throw new Error(`${circuit.numQubits} qubits > SOLVER_MAX_QUBITS`);
+  return { kind: "qasm", circuit, shots: spec.shots };
+}
+
+/** On-chain result for a finished IBM job. QUBO jobs add the best sampled solution and the angles used. */
+export function buildResult(f: Inflight, samples: string[], qubo?: Qubo) {
+  const counts = samplesToCounts(samples, f.numBits);
+  const base = {
+    counts,
+    shots: samples.length,
+    backend: f.backend,
+    ibmJobId: f.ibmJob,
+    physicalQubits: f.layout,
+    czCount: f.czCount,
+    swaps: f.swaps,
+    isaHash: f.isaHash,
+  };
+  if (f.kind !== "qubo") return base;
+  if (!qubo || !f.qaoa) throw new Error("QUBO job without its QUBO / angles");
+  const s = bestFromCounts(qubo, counts);
+  return {
+    kind: "qubo" as const,
+    ...base,
+    best: { bitstring: s.best.key, bits: s.best.bits, energy: s.best.energy, count: s.best.count, ...(s.best.labels ? { labels: s.best.labels } : {}) },
+    energy: s.energy,
+    bestFraction: s.bestFraction,
+    qaoa: { ...f.qaoa, note: "angles pre-optimised by classical statevector simulation; counts are from IBM hardware" },
+  };
+}
 
 function fromDataUri(uri: string): any {
   const m = uri.match(/^data:application\/json;base64,(.*)$/);
@@ -110,6 +182,10 @@ export class Solver {
   }
 
   /** Transpile for the backend with the shortest queue, using its live coupling map and calibration. */
+  private limits(): JobLimits {
+    return { maxQubits: this.cfg.solverMaxQubits, maxShots: this.cfg.solverMaxShots, maxQuboVars: this.cfg.solverMaxQuboVars };
+  }
+
   private async plan(circuit: Circuit, shots: number): Promise<{ backend: string; isa: IsaResult }> {
     const { name } = await this.ibm.pickBackend(circuit.numQubits);
     const dev = await this.ibm.device(name);
@@ -127,21 +203,19 @@ export class Solver {
     if (j.reward < this.cfg.solverMinReward) return reject("reward below SOLVER_MIN_REWARD");
     const uri = (await this.cfg.pub.readContract({ ...this.market, functionName: "specURI", args: [id] })) as string;
     const spec = fromDataUri(uri);
-    if (!spec?.qasm) return reject("spec is not a Qudit data URI");
+    if (!spec) return reject("spec is not a Qudit data URI");
     if (keccak256(toBytes(Buffer.from(uri.split(",")[1], "base64").toString("utf8"))) !== j.specHash) return reject("spec hash mismatch");
     if (spec.backend === "simulator") return reject("requester asked for a simulator; this node only runs on quantum hardware");
-    let circuit: Circuit;
+    let job: JobPlan;
     try {
-      circuit = parseQasm(spec.qasm);
+      job = buildJob(spec, this.limits());
     } catch (e: any) {
-      return reject(`bad circuit: ${e.message}`);
+      return reject(e.message);
     }
-    if (circuit.numQubits > this.cfg.solverMaxQubits) return reject(`${circuit.numQubits} qubits > SOLVER_MAX_QUBITS`);
-    if (!(Number.isInteger(spec.shots) && spec.shots >= 1 && spec.shots <= this.cfg.solverMaxShots)) return reject("shots out of range");
     // Transpile before bonding, so we never claim a job we cannot run.
     let planned;
     try {
-      planned = await this.plan(circuit, spec.shots);
+      planned = await this.plan(job.circuit, job.shots);
     } catch (e: any) {
       return reject(`cannot map to IBM hardware: ${e.message}`);
     }
@@ -151,18 +225,18 @@ export class Solver {
     const bond = (j.reward * bps) / 10_000n;
     const h = await this.write("claim", [id], bond);
     console.log(`[solver] claimed job #${id} (bond ${bond} wei) ${h}`);
-    await this.start(id, spec, planned);
+    await this.start(id, job, planned);
   }
 
-  private async start(id: bigint, spec?: any, planned?: { backend: string; isa: IsaResult }, attempts = 0) {
-    spec ??= await this.loadSpec(id);
-    planned ??= await this.plan(parseQasm(spec.qasm), spec.shots);
+  private async start(id: bigint, job?: JobPlan, planned?: { backend: string; isa: IsaResult }, attempts = 0) {
+    job ??= buildJob(await this.loadSpec(id), this.limits());
+    planned ??= await this.plan(job.circuit, job.shots);
     const { backend, isa } = planned;
-    const ibmJob = await this.ibm.submitSampler(backend, isa.qasm, spec.shots);
+    const ibmJob = await this.ibm.submitSampler(backend, isa.qasm, job.shots);
     this.inflight[String(id)] = {
       ibmJob,
       backend,
-      shots: spec.shots,
+      shots: job.shots,
       numBits: isa.measure.length,
       layout: isa.layout,
       swaps: isa.swaps,
@@ -170,9 +244,11 @@ export class Solver {
       isaHash: keccak256(toBytes(isa.qasm)),
       startedAt: Date.now(),
       attempts: attempts + 1,
+      kind: job.kind,
+      ...(job.qaoa ? { qaoa: job.qaoa } : {}),
     };
     this.save();
-    console.log(`[solver] job #${id} -> IBM ${backend} job ${ibmJob} (qubits ${isa.layout.join(",")}, ${isa.czCount} CZ, ${isa.swaps} swaps, ${spec.shots} shots)`);
+    console.log(`[solver] job #${id} -> IBM ${backend} job ${ibmJob} (qubits ${isa.layout.join(",")}, ${isa.czCount} CZ, ${isa.swaps} swaps, ${job.shots} shots${job.qaoa ? `, QAOA p=${job.qaoa.p}` : ""})`);
   }
 
   private async poll(id: bigint, f: Inflight) {
@@ -180,16 +256,9 @@ export class Solver {
     const st = await this.ibm.status(f.ibmJob);
     if (st.status === "Completed") {
       const { samples } = await this.ibm.samples(f.ibmJob);
-      const counts = samplesToCounts(samples, f.numBits);
+      const qubo = f.kind === "qubo" ? ((await this.loadSpec(id))?.qubo as Qubo) : undefined;
       const result = {
-        counts,
-        shots: samples.length,
-        backend: f.backend,
-        ibmJobId: f.ibmJob,
-        physicalQubits: f.layout,
-        czCount: f.czCount,
-        swaps: f.swaps,
-        isaHash: f.isaHash,
+        ...buildResult(f, samples, qubo),
         ranAt: new Date().toISOString(),
         ms: Date.now() - f.startedAt,
       };
@@ -197,7 +266,7 @@ export class Solver {
       const h = await this.write("submitResult", [id, keccak256(toBytes(json)), toDataUri(result), `${f.backend}:job/${f.ibmJob}`]);
       delete this.inflight[key];
       this.save();
-      console.log(`[solver] submitted job #${id} from IBM ${f.ibmJob} (${Object.keys(counts).length} outcomes, ${Math.round(result.ms / 1000)} s) ${h}`);
+      console.log(`[solver] submitted job #${id} from IBM ${f.ibmJob} (${Object.keys(result.counts).length} outcomes${"best" in result ? `, best ${result.best.bitstring} E=${result.best.energy}` : ""}, ${Math.round(result.ms / 1000)} s) ${h}`);
       return;
     }
     const failed = /fail|cancel|error/i.test(st.status);

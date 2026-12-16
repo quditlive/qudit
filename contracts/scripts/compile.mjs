@@ -73,7 +73,7 @@ console.log(`wrote ${count} artifacts to artifacts/`);
 // ABIs for the web app and the node (committed, small).
 const abiDir = path.join(root, "..", "shared", "abi");
 fs.mkdirSync(abiDir, { recursive: true });
-for (const name of ["QuantumVault", "QuantumVaultFactory", "QuantumRandomOracle", "QuantumComputeMarket"]) {
+for (const name of ["QuantumVault", "QuantumVaultFactory", "QuantumRandomOracle", "QuantumComputeMarket", "QuantumSwap", "QuantumStream", "NodeRegistry", "QuditInterference", "QuditFaucet", "SLHDSAVerifier"]) {
   const a = JSON.parse(fs.readFileSync(path.join(outDir, `${name}.json`), "utf8"));
   fs.writeFileSync(path.join(abiDir, `${name}.json`), JSON.stringify(a.abi, null, 2));
 }

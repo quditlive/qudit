@@ -1,29 +1,44 @@
 # Qudit Protocol
 
-Quantum infrastructure for Robinhood Chain — [qudit.live](https://qudit.live). Three on-chain modules and the off-chain node that serves them:
+Quantum infrastructure for Robinhood Chain — [qudit.live](https://qudit.live). One protocol that brings a quantum cloud, quantum randomness and post-quantum custody to Robinhood Chain:
 
-- **Quantum randomness oracle.** 256-bit random values whose entropy is measured on an IBM quantum processor, committed on chain in Merkle batches before any request exists, and revealed with a proof. Robinhood Chain has no VRF service; this fills that gap.
-- **Quantum compute market.** Post an OpenQASM circuit with an escrowed reward. A bonded solver runs it on IBM quantum hardware and publishes the measured counts together with the IBM job id. Payment is released after a challenge window.
-- **Quantum vault.** A smart account authorised only by Lamport one-time signatures over keccak256, a scheme that stays secure against quantum attacks on ECDSA. The key rotates on every execution.
+- **Compute.** Post an OpenQASM circuit or a QUBO problem with an escrowed reward. A bonded solver runs it on IBM quantum hardware through the transpiler in this repository (QUBOs via QAOA with classically pre-optimised angles) and publishes the measured counts with the IBM job id. Developers register reusable programs and earn a royalty on every run. A portfolio tool turns Chainlink price history of Robinhood stock tokens into a QUBO.
+- **Randomness.** 256-bit values whose entropy comes from an IBM QPU — either Hadamard measurements or random-circuit sampling scored by linear cross-entropy benchmarking and passed through a Toeplitz extractor — committed in Merkle batches before any request exists. Robinhood Chain has no VRF; this fills the gap. `QuditInterference` is a reference consumer: an NFT drawn on chain from the delivered randomness.
+- **Vault.** A smart account controlled only by hash-based signatures: WOTS+ one-time keys in M-of-N signer slots for daily use (~150k gas per execution), and an SLH-DSA-SHA2-128s (FIPS 205) recovery key, verified on chain, behind a timelock the signers can cancel. ERC-1271 through approved hashes.
+- **Swap and Streams.** sha256 hash-time-locked contracts for cross-chain atomic swaps, an on-chain offer book for ETH, ERC-20 (stock tokens, USDG), ERC-721 and ERC-1155, and per-second payment streams.
+- **Network.** A staked node registry where operators publish, with each heartbeat, the live status and calibration of the quantum backends they reach; a protocol explorer; a testnet faucet.
 
-No part of the system uses simulated or mocked data. Entropy comes from an IBM QPU, with the Cisco Outshift QRNG as an optional backup on testnet. Compute jobs run on IBM Heron devices through the transpiler in this repository. The web app's circuit preview is labelled as an ideal, noiseless preview and never appears on chain.
+No part of the system uses simulated or mocked data. Entropy and job results come from IBM quantum hardware, with the Cisco Outshift QRNG as an optional backup on testnet. Classical simulation is used only where it is labelled: the browser's ideal preview, XEB auditing, and QAOA angle pre-optimisation.
 
-Experimental and unaudited. Independent project, not affiliated with Robinhood Markets, Inc., IBM or Cisco.
+Experimental and unaudited. Independent project, not affiliated with Robinhood Markets, Inc., IBM, Cisco or Chainlink.
 
 ## Deployments
 
-Both networks use the same addresses: the same deployer and nonces produced identical CREATE addresses.
+### Robinhood Chain Testnet (46630) — full protocol
+
+All sources verified on [Blockscout](https://explorer.testnet.chain.robinhood.com). End-to-end run on 2026-12-17: 2-of-2 WOTS+ vault executions (~300k gas each including calldata), an SLH-DSA recovery started on chain (1.26M gas), HTLC claim, offer escrow and cancel, a mid-stream withdrawal, a faucet drip, node registration with backend snapshot, randomness fulfilment, and an Interference NFT observed by the oracle callback.
+
+| Contract | Address | |
+|---|---|---|
+| `QuantumRandomOracle` | `0x477d0eb15c93c700a0f7e0cab402e591e79f9565` | kept from the first deployment |
+| `SLHDSAVerifier` | `0x74816e8f666fb65acf5ee4390e1bca7b862a4a63` | FIPS 205 verifier |
+| `QuantumVaultFactory` | `0x9f859cd464e63e1efbea0c812ad69ffeca1ebe73` | vault v2 |
+| `QuantumComputeMarket` | `0xf7127c5decc47e8d61b8668826c7811ce7387893` | with program registry |
+| `QuantumSwap` | `0xf84bd54b158ea3a24da461e34edc0e76a6e33b80` |  |
+| `QuantumStream` | `0x2080619dbeed197d13e73f0f3ba57e1522d163ae` |  |
+| `NodeRegistry` | `0x408d814dc6fc9901ff4b58acb6fbb47840bb3fc3` |  |
+| `QuditInterference` | `0x963dfd8d2c1d2ea33415552e39db7c784e5870b4` |  |
+| `QuditFaucet` | `0x94bb04520cd8e00db4073fcb6dfc83cb4d4f5363` |  |
+
+### Robinhood Chain mainnet (4663)
+
+Live today: the randomness oracle, the first compute market and the Lamport vault factory below, verified on Sourcify. The v2 contract set above is deployed on testnet and goes to mainnet next.
 
 | Contract | Address |
 |---|---|
 | `QuantumRandomOracle` | `0x477d0eb15c93c700a0f7e0cab402e591e79f9565` |
-| `QuantumComputeMarket` | `0x7be04bc1ad99637fad56d9a3540560d5bf43c608` |
-| `QuantumVaultFactory` | `0xd3f7a2a41074281907bbc2837d153a0d62cc4d57` |
-
-| Network | Chain id | Explorer | Source verification |
-|---|---|---|---|
-| Robinhood Chain | 4663 | [robinhoodchain.blockscout.com](https://robinhoodchain.blockscout.com/address/0x477d0eb15c93c700a0f7e0cab402e591e79f9565) | Sourcify exact match (bytecode and metadata hash) |
-| Robinhood Chain Testnet | 46630 | [explorer.testnet.chain.robinhood.com](https://explorer.testnet.chain.robinhood.com/address/0x477d0eb15c93c700a0f7e0cab402e591e79f9565?tab=contract) | Blockscout verified |
+| `QuantumComputeMarket` (v1) | `0x7be04bc1ad99637fad56d9a3540560d5bf43c608` |
+| `QuantumVaultFactory` (v1, Lamport) | `0xd3f7a2a41074281907bbc2837d153a0d62cc4d57` |
 
 Mainnet parameters:
 
@@ -47,6 +62,8 @@ Every transaction below can be checked on the explorers. IBM job ids are recorde
 | Entropy batch #0 | testnet | IBM job `dch5dcqsm80s73dt6880` on `ibm_fez` |
 | Bell-state job #0: 1000 shots, counts `00:497 11:482 10:12 01:9` | testnet | IBM job `dch5e3asm80s73dt6a40` on `ibm_fez`, physical qubits 22 and 23, 1 CZ; result tx `0x70c25cb4e5828c1076289913c0e0b4d6516edace2ea8c31d5139e0839d7460e9` |
 | Two vault executions with Lamport keys #0 and #1 | testnet | `0xa659896d8bdcd44b60dd6e1f977bad330af610f01f52afd7e836e3f3c268883c`, `0xc5cc689bd6f0d1e12d8d8c7df8d792a7edbbafcf37f0576f2e73022d7493a55a` |
+| 2-of-2 WOTS+ vault executions (v2) | testnet | `0xf53ce1c79b5dd23980aa17a81f764d1655f735b0c1315b3a32f33923cfee26aa`, `0x0f73405c90b37c356bcdfec53b7aa8ae72b626d80dc5024bd7e6e97e25f3e3da` |
+| SLH-DSA recovery verified on chain (1,257,807 gas) | testnet | `0x976f38cbca4fc0c13ad41d11473c6476d06d14b4003a22bf24d158e5ed154503` |
 
 The 2.1% of `01`/`10` outcomes in the Bell job is real device noise: gate error, readout error and crosstalk. An ideal simulator would return exactly zero.
 
@@ -123,24 +140,22 @@ Correctness is checked by simulating the ISA output on the physical register and
 
 Outcomes must agree to within 1e-6.
 
-### Quantum vault
+### Quantum vault (v2)
 
-- **Key commitment.** The vault stores only `pkHash`, which is keccak256 over the 512 public-key hashes of a Lamport key.
+- **WOTS+ signer slots.** Each slot stores the commitment of a one-time WOTS+ key over keccak256 (n = 32 bytes, w = 16, 64 message digits + 3 checksum digits = 67 chains). Every chain step is tweaked: `F(seed, i, j, x) = keccak256(seed ‖ uint256(i << 8 | j) ‖ x)`, and `pkHash = keccak256(seed ‖ end_0 ‖ … ‖ end_66)` (`contracts/pq/WOTS.sol`, `shared/wots.ts`).
+- **What gets signed.** The batch digest `keccak256(abi.encode(EXECUTE_V2, chainid, vault, nonce, keccak256(abi.encode(calls))))`, bound per signer to its slot and next key: `signerDigest = keccak256(abi.encode(SIGNER_V2, batchDigest, slot, nextPkHash))`.
+- **M-of-N.** `execute(calls, sigs)` needs `threshold` signatures from strictly increasing slots. Each accepted slot rotates to its next key before the calls run, and rotates even if a call reverts, so a revealed key is never accepted twice. Slots that did not sign keep their key.
+- **Recovery.** An optional SLH-DSA-SHA2-128s public key (FIPS 205, pure mode, empty context) signs `recoveryMessage(newSigners, threshold, recoveryNonce)`; `startRecovery` verifies it on chain through `SLHDSAVerifier` (SHA-256 precompile, `contracts/pq/SLHDSA.sol`, byte-compatible with `@noble/post-quantum`) and starts a timelock of 1 hour to 30 days. The current signers can `cancelRecovery` through `execute`; anyone can `finalizeRecovery` after the delay.
+- **ERC-1271.** Signers approve a message hash through `execute(approveHash)`; `isValidSignature` answers for approved hashes. One-time keys are never handed to third-party verifiers.
+- **Deployment.** CREATE2 through the factory, so a vault can be funded before it exists.
+- **Web app.** Slot seeds are generated and kept in the browser, encrypted with PBKDF2 and AES-GCM. A signed approval is stored before it leaves the page, and the app refuses to sign a different digest with the same key index. Co-signers exchange signing requests and approvals as JSON.
+- **Cost (measured).** 1-of-1 execute ≈ 153k gas, 2-of-3 ≈ 226k (in-EVM execution); on testnet a 2-of-2 execute cost ≈ 300k including calldata. SLH-DSA recovery ≈ 1.0M in-EVM, 1.26M on testnet. The previous Lamport vault needed ≈ 680k per execution.
 
-- **What gets signed:**
+### Swap, streams, registry
 
-  ```
-  digest = keccak256(abi.encode(
-      keccak256("QUDIT_QUANTUM_VAULT_V1"), chainid, vault, nonce,
-      keccak256(abi.encode(calls)), nextPkHash))
-  ```
-
-- **Signature.** For each of the 256 digest bits (MSB first), the signature reveals one secret preimage and supplies the hash of the other half. The contract rebuilds the public key, checks it against `pkHash`, then commits to `nextPkHash`.
-- **Key rotation.** The key rotates before the calls run, and it rotates even when a call reverts. A signed key is never usable twice, which is the property one-time signatures depend on.
-- **Atomic calls.** The batch runs through `this.runCalls` inside `try/catch`, so the whole batch either succeeds or fails together.
-- **Deployment.** Vaults are deployed with CREATE2 (`predict(pkHash, salt)`), so they can be funded before they exist.
-- **Key handling in the web app.** All key material is derived in the browser from a 32-byte seed: `QUDIT_LAMPORT_SK_V1` domain, key index → 512 secrets. The seed is stored encrypted with PBKDF2 (310k iterations) and AES-GCM. A signed but unconfirmed transaction is kept locally and can only be re-broadcast, never re-signed with the same key.
-- **Cost.** About 680k gas per execution on Robinhood Chain, including L1 data for the roughly 16 KB signature.
+- **QuantumSwap.** `lock(asset, recipient, sha256(secret), timelock)` / `claim(id, secret)` (anyone may relay; funds go to the recipient; the secret is stored for the other chain's leg) / `refund` after the timelock. Offer book: `makeOffer(give, want, taker, expiry)` escrows `give`; `fill(id, wantAmount)` pays the maker directly and pro-rates fungible pairs, returning rounding dust to the maker at the end.
+- **QuantumStream.** Linear accrual from `start` to `end` with an optional cliff; `withdraw` by the recipient, `cancel` by either side.
+- **NodeRegistry.** `register(roles, metadata)` with stake ≥ `minStake`; `update` doubles as a heartbeat. The reference node publishes `[name, qubits, online, queue, readoutErr, 2qErr, 1qErr, T1µs, T2µs]` per IBM backend, read live from IBM's configuration/status/properties endpoints.
 
 ## Verify a random value yourself
 
@@ -168,9 +183,12 @@ console.log(r === req.randomness);
 
 ```
 contracts/   Solidity 0.8.28 (viaIR, cancun), solc-js compiler, EVM test harness, devnet, deploy + verify scripts
-shared/      Lamport keys, entropy Merkle tree, OpenQASM 2/3 parser, IBM transpiler, ABIs, deployment files
-node/        provider + solver: IBM Quantum REST client, entropy sources, Merkle batches, hardware job runner
-web/         Vite + React 19 + Tailwind 4: Compute, Randomness, Vault, Network, Docs
+shared/      WOTS+ and SLH-DSA helpers, entropy Merkle tree, OpenQASM parser + statevector, IBM transpiler,
+             QAOA/QUBO toolkit, XEB audit, Toeplitz extractor, ABIs, deployment files
+node/        provider + solver: IBM Quantum REST client, Hadamard and random-circuit entropy, Merkle batches,
+             circuit and QUBO job runner, node-registry heartbeats with backend snapshots
+web/         Vite + React 19 + Tailwind 4: Compute (playground, optimise, programs, backends, my jobs),
+             Randomness, Vault, Swap, Streams, Network, Explorer, Faucet, Docs
 ```
 
 The toolchain is deliberately pure JavaScript:
@@ -187,8 +205,8 @@ Requires Node 24.
 
 ```bash
 cd contracts && npm ci && npm test        # compile + contract tests on an in-memory EVM
-cd shared    && npm ci && npm test        # parser and transpiler tests
-cd node      && npm ci && npm test        # entropy pipeline tests
+cd shared    && npm ci && npm test        # parser, transpiler, QAOA, XEB, Toeplitz tests
+cd node      && npm ci && npm test        # entropy pipeline, XEB and solver tests
 cd web       && npm ci && npm run dev     # http://localhost:5173
 ```
 
@@ -224,7 +242,10 @@ npm start
   - combine the result with a value that is unknown at request time.
 - **The provider can always withhold.** Doing so forfeits that slot's bond to the requester.
 - **Disputed jobs are decided by the arbiter address.** That address is currently the deployer.
-- **Lamport keys are one-time.** Signing two different digests with the same key leaks enough preimages to forge signatures. The contract makes that impossible on chain by rotating first. Off-chain tooling must never re-sign at a used index; the web app enforces this.
+- **WOTS+ keys are one-time.** Two signatures from the same key over different digests let an attacker forge. The contract rotates before running calls; off-chain tooling must never re-sign at a used index (the web app stores each approval before releasing it and refuses a second digest). In multisig, an approval that lost a race to another batch at the same nonce taints that key.
+- **SLH-DSA verifier is checked against `@noble/post-quantum`, not yet against NIST KAT vectors.**
+- **XEB is evidence, not proof.** A positive score shows the samples correlate with the circuit's ideal output; the Toeplitz output length rests on an assumed min-entropy.
+- **The faucet's daily cap bounds scripted draining;** anyone can drip to any address.
 
 ## License
 

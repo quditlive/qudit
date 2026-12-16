@@ -9,19 +9,27 @@ function Section({ id, title, children }: { id: string; title: string; children:
   );
 }
 
+const TOC = [
+  ["overview", "Overview"],
+  ["randomness", "Randomness oracle"],
+  ["compute", "Compute market"],
+  ["qubo", "QUBO and QAOA"],
+  ["programs", "Programs"],
+  ["vault", "Quantum vault"],
+  ["swap", "Swap"],
+  ["streams", "Streams"],
+  ["network", "Nodes and registry"],
+  ["sdk", "Using it from code"],
+  ["limits", "Limits and risks"],
+];
+
 export function Docs() {
   return (
     <div className="grid gap-10 lg:grid-cols-[200px_1fr]">
       <aside className="hidden lg:block">
         <nav className="sticky top-24 space-y-2 text-sm text-mute">
-          {[
-            ["overview", "Overview"],
-            ["randomness", "Randomness oracle"],
-            ["compute", "Compute market"],
-            ["vault", "Quantum vault"],
-            ["limits", "Limits & risks"],
-          ].map(([id, t]) => (
-            <a key={id} href={`#/docs`} onClick={(e) => (e.preventDefault(), document.getElementById(id)?.scrollIntoView())} className="block hover:text-fg">
+          {TOC.map(([id, t]) => (
+            <a key={id} href="#/docs" onClick={(e) => (e.preventDefault(), document.getElementById(id)?.scrollIntoView())} className="block hover:text-fg">
               {t}
             </a>
           ))}
@@ -32,79 +40,139 @@ export function Docs() {
 
         <Section id="overview" title="Overview">
           <p>
-            Qudit is three contracts and one node. The contracts hold money and enforce rules; the node talks to quantum hardware. Nothing about the
-            protocol depends on our servers: the web app is static, specs and results are stored on chain as data URIs, anyone can run a solver, and entropy providers are allowlisted by the oracle owner.
+            Qudit is a set of contracts on Robinhood Chain and a node that talks to quantum hardware. The contracts hold money and enforce rules; the node
+            runs jobs on IBM Quantum and commits entropy. The web app is static, specs and results are stored on chain as data URIs, anyone can run a
+            solver, and backend status is published on chain by staked nodes.
           </p>
           <Card>
             <ul className="space-y-2 text-sm">
-              <li>
-                <span className="text-fg">QuantumRandomOracle</span> — committed quantum entropy, one value per request, refunds and slashing on timeout.
-              </li>
-              <li>
-                <span className="text-fg">QuantumComputeMarket</span> — escrowed jobs, bonded solvers, challenge window, arbiter for disputes.
-              </li>
-              <li>
-                <span className="text-fg">QuantumVault / Factory</span> — smart accounts authorised only by Lamport one-time signatures.
-              </li>
+              <li><span className="text-fg">QuantumRandomOracle</span> — committed quantum entropy, one value per request, refunds and slashing on timeout.</li>
+              <li><span className="text-fg">QuantumComputeMarket</span> — escrowed circuit and QUBO jobs, bonded solvers, challenge window, program registry with royalties.</li>
+              <li><span className="text-fg">QuantumVault / Factory</span> — smart accounts controlled by WOTS+ (M-of-N) with an SLH-DSA recovery key behind a timelock.</li>
+              <li><span className="text-fg">SLHDSAVerifier</span> — FIPS 205 SLH-DSA-SHA2-128s verification on chain, using the SHA-256 precompile.</li>
+              <li><span className="text-fg">QuantumSwap</span> — sha256 hash-time-locked swaps and an on-chain offer book for ETH, ERC-20, ERC-721, ERC-1155.</li>
+              <li><span className="text-fg">QuantumStream</span> — per-second payment streams with cliff and cancel.</li>
+              <li><span className="text-fg">NodeRegistry</span> — staked operators, heartbeats, backend snapshots, slashing.</li>
+              <li><span className="text-fg">QuditInterference</span> — reference oracle consumer: an NFT drawn on chain from quantum randomness.</li>
+              <li><span className="text-fg">QuditFaucet</span> — testnet ETH drip with per-address cooldown and a daily cap.</li>
             </ul>
           </Card>
         </Section>
 
         <Section id="randomness" title="Randomness oracle">
           <p>
-            A provider measures N random values (100 Hadamard-prepared qubits × many shots on an IBM QPU, or the Cisco Outshift QRNG as backup), builds a Merkle tree over
-            them and calls <code className="text-fg">commitBatch(root, N, source, evidenceURI)</code> with a bond. Requests are assigned the next free
-            slot at request time, so the value a request will get is fixed before anyone asks. On fulfilment the provider reveals the value and a Merkle
-            proof; the final number is:
+            A provider samples quantum hardware, builds a Merkle tree over N entropy values and calls{" "}
+            <code className="text-fg">commitBatch(root, N, source, evidence)</code> with a bond. Requests take the next free slot at request time, so the
+            value a request will get is fixed before anyone asks. Fulfilment reveals the value and a Merkle proof, and the final number mixes in your seed:
           </p>
           <Code>{`randomness = keccak256(abi.encode(entropy, userSeed, requestId, chainid, oracle))`}</Code>
           <p>
-            Anyone can recheck this from public data — the Randomness page does it in your browser with the Verify button. If a provider doesn't reveal
-            within the timeout, the requester calls <code className="text-fg">refundExpired</code> and receives the fee plus that slot's share of the
-            provider's bond.
+            Two hardware modes. <span className="text-fg">Hadamard</span>: qubits prepared in |+⟩ and measured. <span className="text-fg">Random-circuit
+            sampling (ibm-xeb)</span>: a 14-qubit, depth-10 random circuit derived from a recent block hash runs on the QPU; the node simulates it
+            classically and computes the linear cross-entropy benchmark (XEB) of the samples, rejecting batches below a threshold. The raw sample bits go
+            through a Toeplitz-hash extractor seeded by a later block hash. The batch evidence is a compact transcript with the IBM job id, circuit seed,
+            XEB score, extractor seed and bit counts; the node keeps the full samples for re-audit.
           </p>
           <p>
-            Known limitation: because the next slot is fixed, a provider who also plays in your application could try to consume or skip slots by
-            sending their own requests. Mix an unpredictable value into <code className="text-fg">userSeed</code> (for example, one committed by your
-            users) for high-value draws.
+            A provider can withhold but not choose: a request left unfulfilled past the timeout is refunded and the batch bond for that slot goes to the
+            requester. The XEB score is evidence that the samples came from a device that ran the circuit, not a proof the chain can check.
           </p>
         </Section>
 
         <Section id="compute" title="Compute market">
-          <p>A job is a JSON spec stored on chain as a data URI:</p>
-          <Code>{`{ "v": 1, "qasm": "OPENQASM 3.0; ...", "shots": 1024, "backend": "qpu" }`}</Code>
           <p>
-            Solvers claim a job by posting a bond (a share of the reward), run it, and submit a result with the measurement counts and the backend name
-            plus hardware job id. After the challenge window anyone can finalise and the solver is paid. The requester can accept early or dispute; an
-            arbiter then decides. A solver that misses the deadline loses its bond to the requester.
+            A job is an OpenQASM 3 circuit (or a QUBO, below) plus shots, stored on chain as a data URI with its keccak hash. The requester escrows a reward
+            in ETH or any ERC-20. A solver claims it with a 10% bond, transpiles the circuit to the device (decomposition, low-readout-error layout, SWAP
+            routing, rz/sx/x/cz basis), runs it with the Qiskit Runtime Sampler, and submits counts plus the IBM job id, physical qubits, CZ count and ISA
+            hash. After the challenge window anyone can finalize; the requester can accept early or dispute to the arbiter. A solver that misses the
+            deadline loses its bond to the requester.
+          </p>
+        </Section>
+
+        <Section id="qubo" title="QUBO and QAOA">
+          <p>
+            A QUBO job minimises xᵀQx over binary x (up to 16 variables). The solver pre-optimises QAOA angles classically on a statevector (grid search,
+            Nelder–Mead, layer interpolation for p = 2), builds the QAOA circuit, runs it on hardware and returns the counts, the lowest-energy sampled
+            bitstring, the energy distribution and the angles. The portfolio tool turns Markowitz selection — choose exactly B assets, minimise
+            risk·variance − return — into a QUBO, using daily closes from Chainlink equity feeds on Robinhood Chain.
+          </p>
+          <p>
+            For problems this small a classical computer finds the optimum too. The value is a verifiable, on-chain-settled run on real hardware through
+            an interface that scales as devices do.
+          </p>
+        </Section>
+
+        <Section id="programs" title="Programs">
+          <p>
+            Developers register a circuit with <code className="text-fg">registerProgram(name, codeHash, uri, royaltyBps)</code>. Anyone runs it with{" "}
+            <code className="text-fg">postProgramJob</code>; when the job completes, the market pays the developer the royalty (at most 20%) out of the
+            reward, then the solver. Developers can pause a program or change the royalty for future runs.
           </p>
         </Section>
 
         <Section id="vault" title="Quantum vault">
           <p>
-            A Lamport key is 256 pairs of secret values; the public key is their hashes. To sign a 256-bit digest you reveal one secret per bit. Security
-            reduces to keccak256 preimage resistance, which quantum computers only weaken to about 2^128 work (Grover). The cost is size: a signature
-            plus the unrevealed public halves is 16 KB of calldata, which is affordable on an L2.
+            Each signer slot stores a commitment to a WOTS+ one-time key (keccak256, w = 16, 67 chains, 2,144-byte signatures). A signer approves a batch
+            by signing <code className="text-fg">signerDigest(batchDigest, slot, nextKey)</code>; the vault checks M distinct slots, rotates each to its
+            next key and runs the calls atomically. Execution costs about 150k gas for 1-of-1 and 225k for 2-of-3 (Lamport needed about 680k).
           </p>
           <p>
-            Each key may sign exactly once. The vault stores only a hash of the current public key; every execution names the next key's hash and the
-            contract rotates to it — even if the requested calls revert, so a revealed key is never accepted again. Keys are derived from a 32-byte seed
-            that is generated and encrypted in your browser.
+            The optional recovery key is SLH-DSA-SHA2-128s (FIPS 205), a stateless hash-based signature that can sign many times. Its signature starts a
+            replacement of the signer set that completes only after the delay chosen at creation (1 hour to 30 days); during the delay the current
+            signers can cancel. Verification costs about 1.0M gas. Contract signatures (ERC-1271) work by approving a message hash through the vault.
           </p>
-          <Code>{`digest = keccak256(abi.encode(
-  keccak256("QUDIT_QUANTUM_VAULT_V1"), chainid, vault, nonce,
-  keccak256(abi.encode(calls)), nextPkHash))
-
-vault.execute(calls, nextPkHash, sig[256], otherHalves[256])`}</Code>
+          <p>Keys never leave the browser. Never sign two different batches with the same one-time key; the app enforces this per key index.</p>
         </Section>
 
-        <Section id="limits" title="Limits & risks">
+        <Section id="swap" title="Swap">
+          <p>
+            Cross-chain: party A locks with <code className="text-fg">sha256(secret)</code> and a long timelock; party B locks the counter-asset on the
+            other chain with the same hash and a shorter timelock; A claims B's leg, revealing the secret on chain; B reuses it to claim A's leg. Same
+            chain: a maker escrows what they give and names what they want; a taker fills atomically, partially when both sides are ETH or ERC-20.
+          </p>
+        </Section>
+
+        <Section id="streams" title="Streams">
+          <p>
+            A sender escrows a deposit that accrues linearly from start to end, with an optional cliff. The recipient withdraws what has accrued at any
+            time; either side can cancel, which pays the accrued part and refunds the rest.
+          </p>
+        </Section>
+
+        <Section id="network" title="Nodes and registry">
+          <p>
+            Operators register with a stake and roles (entropy, solver, relayer). Each heartbeat refreshes their metadata with a compact snapshot of the
+            IBM backends they reach: status, queue, median readout, 1q and 2q error, T1 and T2. The Backends tab reads it from chain. Stake unbonds after a
+            delay; the owner can slash with a reason, paying the harmed party. Running a node:
+          </p>
+          <Code>{`git clone https://github.com/quditlive/qudit && cd qudit/node
+cp .env.example .env   # IBM Quantum API key + instance CRN, node key, NETWORK
+npm ci && npm start    # commits entropy, solves jobs, registers and heartbeats`}</Code>
+        </Section>
+
+        <Section id="sdk" title="Using it from code">
+          <Code>{`interface IQuantumRandomOracle {
+  function fee() external view returns (uint96);
+  function requestRandomness(bytes32 seed, uint32 callbackGas) external payable returns (uint256);
+}
+// Implement onQuantumRandom(uint256 requestId, uint256 randomness); the oracle calls it.`}</Code>
+          <Code>{`// A job spec is canonical JSON; the solver checks keccak256(json) == specHash.
+const spec = { v: 1, kind: "qubo", qubo: { n, Q }, p: 1, shots: 2000, backend: "qpu" };
+const json = JSON.stringify(spec);
+await wallet.writeContract({ address: market, abi, functionName: "postJob",
+  args: [zeroAddress, reward, keccak256(toBytes(json)), "data:application/json;base64," + btoa(json), deadline],
+  value: reward });
+// poll getJob(id) until status == Submitted (3), then read resultURI(id)`}</Code>
+        </Section>
+
+        <Section id="limits" title="Limits and risks">
           <ul className="list-disc space-y-2 pl-5">
-            <li>The contracts are unaudited. Use small amounts.</li>
-            <li>The chain cannot prove that entropy or results came from quantum hardware. Batches and results carry a source tag and job evidence.</li>
-            <li>Admin keys exist: the oracle owner allowlists providers and sets fees; the market has an arbiter who decides disputes between requester and solver. Neither can send escrowed funds to themselves.</li>
-            <li>Losing the vault backup or its password means losing the funds. There is no recovery.</li>
-            <li>Stock tokens are issued by a third party whose contracts can pause transfers and may block addresses.</li>
+            <li>Unaudited, experimental software. Use small amounts.</li>
+            <li>Hardware time comes from IBM Quantum's free Open Plan (limited minutes per month); jobs wait while backends are in maintenance or queued.</li>
+            <li>The chain cannot verify that a result came from a quantum computer. Evidence is published; disputes go to the arbiter (currently the deployer).</li>
+            <li>Entropy providers are allowlisted by the oracle owner. Node registration is open, and the registry is informational.</li>
+            <li>WOTS+ keys are one-time: losing track of which key index was used can lock a slot. Back up seeds and set a recovery key.</li>
+            <li>Chainlink equity feeds pause outside US market hours and report total-return value; the portfolio tool is an illustration, not advice.</li>
           </ul>
         </Section>
       </div>

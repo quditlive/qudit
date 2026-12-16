@@ -4,6 +4,7 @@ import { createPublicClient, createWalletClient, defineChain, http, parseEther, 
 import { privateKeyToAccount } from "viem/accounts";
 import { cisco } from "./entropy/cisco.ts";
 import { ibmEntropy } from "./entropy/ibm.ts";
+import { ibmXebEntropy } from "./entropy/ibmXeb.ts";
 import { firstOf } from "./entropy/fallback.ts";
 import { IbmClient } from "./ibm/client.ts";
 import type { EntropySource } from "./entropy/types.ts";
@@ -58,8 +59,21 @@ export function loadConfig() {
     if (name === "ibm") {
       if (!ibm) die("IBM_API_KEY and IBM_INSTANCE_CRN");
       sources.push(ibmEntropy(ibm, { qubits: Number(env("IBM_QUBITS", "100")), timeoutMs: Number(env("IBM_TIMEOUT_SECONDS", "900")) * 1000 }));
+    } else if (name === "ibm-xeb") {
+      if (!ibm) die("IBM_API_KEY and IBM_INSTANCE_CRN");
+      sources.push(
+        ibmXebEntropy(ibm, {
+          qubits: Number(env("IBM_XEB_QUBITS", "14")),
+          depth: Number(env("IBM_XEB_DEPTH", "10")),
+          timeoutMs: Number(env("IBM_TIMEOUT_SECONDS", "900")) * 1000,
+          minEntropyFactor: Number(env("IBM_XEB_MIN_ENTROPY_FACTOR", "0.5")),
+          minXeb: Number(env("IBM_XEB_MIN_SCORE", "0.02")),
+          latestBlockHash: async () => (await pub.getBlock({ blockTag: "latest" })).hash,
+          auditDir: path.join(root, "data", String(net.id), "xeb"),
+        }),
+      );
     } else if (name === "cisco") sources.push(cisco(env("CISCO_QRNG_API_KEY") ?? die("CISCO_QRNG_API_KEY")));
-    else throw new Error(`unknown ENTROPY_SOURCE ${name} (allowed: ibm, cisco)`);
+    else throw new Error(`unknown ENTROPY_SOURCE ${name} (allowed: ibm, ibm-xeb, cisco)`);
   }
   const source = firstOf(sources);
 
@@ -85,6 +99,7 @@ export function loadConfig() {
     solverMaxQubits: Number(env("SOLVER_MAX_QUBITS", "20")),
     solverMaxShots: Number(env("SOLVER_MAX_SHOTS", "20000")),
     solverMaxCz: Number(env("SOLVER_MAX_CZ", "1500")),
+    solverMaxQuboVars: Number(env("SOLVER_MAX_QUBO_VARS", "16")),
     solverTimeoutMs: Number(env("SOLVER_IBM_TIMEOUT_SECONDS", "1800")) * 1000,
     pollMs: Number(env("POLL_SECONDS", "10")) * 1000,
     dataDir,

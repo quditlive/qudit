@@ -8,23 +8,44 @@ const MODULES = [
   {
     href: "#/compute",
     kicker: "01 · Compute",
-    title: "Quantum jobs, paid on chain",
-    body: "Write a circuit, preview its ideal output in the browser, then post it with a reward in ETH or USDG. Solvers run it on IBM quantum hardware, post the measured counts with the IBM job id, and get paid after a challenge window.",
-    points: ["OpenQASM editor with presets", "Escrowed rewards, bonded solvers", "Results stored fully on chain"],
+    title: "A quantum cloud, paid on chain",
+    body: "Circuits and QUBO optimisation run on IBM quantum hardware through our own transpiler. Rewards sit in escrow, bonded solvers return measured counts with the IBM job id, and developers earn royalties on published programs.",
+    points: ["Playground, templates, live backend catalog", "QAOA portfolio picks from Chainlink stock prices", "Program registry with on-chain royalties"],
   },
   {
     href: "#/random",
     kicker: "02 · Randomness",
     title: "Quantum randomness for any contract",
-    body: "Robinhood Chain has no VRF. Qudit providers measure qubits in batches, commit a Merkle root before any request exists, then reveal one value per request. They cannot pick favourable numbers, only refuse — and refusing is slashed.",
-    points: ["One call: requestRandomness()", "Callback or pull", "Source tag + job evidence per batch"],
+    body: "Robinhood Chain has no VRF. Providers sample random circuits on a QPU, score them with cross-entropy benchmarking, extract with a Toeplitz hash, and commit a Merkle root before any request exists.",
+    points: ["One call: requestRandomness()", "XEB-audited batches, Merkle reveal, slashing", "On-chain art minted from quantum randomness"],
   },
   {
     href: "#/vault",
     kicker: "03 · Vault",
-    title: "A vault a quantum computer can't open",
-    body: "Your stock tokens and ETH sit in a smart account controlled only by a Lamport hash-based key, generated in your browser. No ECDSA key can move the funds. The key rotates on every use.",
-    points: ["Post-quantum signatures, verified on chain", "Any wallet can relay and pay gas", "Holds NVDA, TSLA, SPY, USDG, ETH"],
+    title: "Custody a quantum computer can't open",
+    body: "A smart account controlled only by hash-based signatures generated in your browser: WOTS+ for daily use, M-of-N for teams, and an SLH-DSA (FIPS 205) break-glass key behind a timelock.",
+    points: ["~150k gas per execution", "Post-quantum multisig and recovery", "Holds stock tokens, USDG, ETH, NFTs"],
+  },
+  {
+    href: "#/swap",
+    kicker: "04 · Swap",
+    title: "Settlement without a bridge",
+    body: "Hash-time-locked swaps across chains with a sha256 lock, and an on-chain offer book for stock tokens, USDG, ETH and NFTs. Drive either side from a quantum vault.",
+    points: ["Cross-chain atomic swaps", "Partial fills for fungible pairs", "ERC-20, ERC-721, ERC-1155"],
+  },
+  {
+    href: "#/streams",
+    kicker: "05 · Streams",
+    title: "Pay by the second",
+    body: "Stream ETH or any ERC-20 with an optional cliff. Recipients withdraw what has accrued; either side can cancel and the split is exact.",
+    points: ["Salaries, grants, solver retainers", "Escrowed up front", "Works from a quantum vault"],
+  },
+  {
+    href: "#/network",
+    kicker: "06 · Network",
+    title: "Staked nodes, public activity",
+    body: "Operators stake into a registry and publish which quantum backends they reach, with live queue and calibration in every heartbeat. A Qudit explorer and a testnet faucet sit alongside.",
+    points: ["Node registry and leaderboard", "Protocol explorer", "Testnet faucet"],
   },
 ];
 
@@ -44,8 +65,8 @@ export function Home() {
             The <span className="grad-text">quantum layer</span> for Robinhood Chain.
           </h1>
           <p className="mt-6 max-w-xl text-lg leading-relaxed text-mute">
-            Run circuits on quantum hardware, pull quantum randomness into any contract, and keep your stock tokens in a vault that stays safe after
-            quantum computers arrive. One protocol, settled on chain.
+            Run circuits and optimisation on quantum hardware, pull audited quantum randomness into any contract, and hold, swap and stream your
+            stock tokens under post-quantum keys. One protocol, settled on chain.
           </p>
           <div className="mt-9 flex flex-wrap gap-3">
             <a href="#/compute" className="rounded-lg bg-q px-5 py-2.5 text-sm font-medium text-ink hover:brightness-110">
@@ -78,7 +99,7 @@ export function Home() {
       </section>
 
       <section className="mx-auto max-w-6xl px-5 pt-20">
-        <div className="grid gap-5 md:grid-cols-3">
+        <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
           {MODULES.map((m) => (
             <a key={m.href} href={m.href} className="group flex flex-col rounded-2xl border border-line bg-panel p-6 transition hover:border-q/40">
               <div className="font-mono text-xs text-q">{m.kicker}</div>
@@ -158,18 +179,23 @@ contract Raffle {
             <tbody className="divide-y divide-line">
               <tr>
                 <td className="px-5 py-4 text-fg">Vault</td>
-                <td className="px-5 py-4 text-mute">Every Lamport signature, key rotation, replay protection</td>
+                <td className="px-5 py-4 text-mute">Every WOTS+ and SLH-DSA signature, M-of-N threshold, key rotation, recovery timelock</td>
                 <td className="px-5 py-4 text-mute">Nothing — but you must back up your seed</td>
               </tr>
               <tr>
                 <td className="px-5 py-4 text-fg">Randomness</td>
                 <td className="px-5 py-4 text-mute">Values committed before requests, Merkle reveal, slashing on timeout</td>
-                <td className="px-5 py-4 text-mute">That a batch really came from a QPU/QRNG (the IBM job id is published; job details are visible to the operator)</td>
+                <td className="px-5 py-4 text-mute">That a batch came from a QPU: the transcript publishes the IBM job id, circuit seed and XEB score; IBM job details are visible to the operator</td>
               </tr>
               <tr>
                 <td className="px-5 py-4 text-fg">Compute</td>
                 <td className="px-5 py-4 text-mute">Escrow, solver bonds, deadlines, challenge window</td>
                 <td className="px-5 py-4 text-mute">That results came from the named backend (disputes go to an arbiter)</td>
+              </tr>
+              <tr>
+                <td className="px-5 py-4 text-fg">Swap · Streams</td>
+                <td className="px-5 py-4 text-mute">Everything: escrow, hash locks, timelocks, pro-rata fills, accrual</td>
+                <td className="px-5 py-4 text-mute">The other chain's leg of a cross-chain swap</td>
               </tr>
             </tbody>
           </table>

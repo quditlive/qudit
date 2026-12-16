@@ -8,6 +8,10 @@
 //   RPC_URL_TESTNET=https://rpc.testnet.chain.robinhood.com   (optional override)
 //   RPC_URL_MAINNET=https://rpc.mainnet.chain.robinhood.com   (optional override)
 //   ARBITER=0x...            (optional, defaults to deployer)
+//
+// The randomness oracle holds committed entropy and request history, so an existing oracle
+// from shared/deployments/<chainId>.json is kept unless REDEPLOY_ORACLE=1. Everything else is
+// deployed fresh.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,9 +29,9 @@ const NETWORKS = {
 
 // Protocol parameters per network.
 const PARAMS = {
-  local: { fee: parseEther("0.00001"), timeout: 600n, minBondPerSlot: parseEther("0.000001"), bondBps: 1000, feeBps: 100, window: 120n },
-  testnet: { fee: parseEther("0.00001"), timeout: 3600n, minBondPerSlot: parseEther("0.000001"), bondBps: 1000, feeBps: 0, window: 3600n },
-  mainnet: { fee: parseEther("0.00002"), timeout: 3600n, minBondPerSlot: parseEther("0.000002"), bondBps: 1000, feeBps: 0, window: 6n * 3600n },
+  local: { fee: parseEther("0.00001"), timeout: 600n, minBondPerSlot: parseEther("0.000001"), bondBps: 1000, feeBps: 100, window: 120n, minStake: parseEther("0.0001"), unbonding: 600n, faucet: { drip: parseEther("0.001"), cooldown: 86400n, cap: 200n } },
+  testnet: { fee: parseEther("0.00001"), timeout: 3600n, minBondPerSlot: parseEther("0.000001"), bondBps: 1000, feeBps: 0, window: 3600n, minStake: parseEther("0.0001"), unbonding: 86400n, faucet: { drip: parseEther("0.0005"), cooldown: 86400n, cap: 200n } },
+  mainnet: { fee: parseEther("0.00002"), timeout: 3600n, minBondPerSlot: parseEther("0.000002"), bondBps: 1000, feeBps: 0, window: 6n * 3600n, minStake: parseEther("0.0001"), unbonding: 7n * 86400n, faucet: null },
 };
 
 const net = NETWORKS[which];
@@ -67,25 +71,47 @@ async function send(address, name, fn, args) {
   if (r.status !== "success") throw new Error(`${name}.${fn} reverted (${hash})`);
 }
 
-console.log("Deploying...");
-const factory = await deploy("QuantumVaultFactory", []);
-const oracle = await deploy("QuantumRandomOracle", [account.address, p.fee, p.timeout, p.minBondPerSlot]);
-const market = await deploy("QuantumComputeMarket", [account.address, arbiter, p.bondBps, p.feeBps, p.window]);
+const dir = path.join(root, "..", "shared", "deployments");
+const file = path.join(dir, `${net.id}.json`);
+const prev = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
 
-// The deployer runs the first entropy provider node.
-await send(oracle, "QuantumRandomOracle", "setProvider", [account.address, true]);
-console.log(`  setProvider(${account.address}) ok`);
+console.log("Deploying...");
+let oracle = prev?.QuantumRandomOracle;
+let oracleFromBlock = prev?.oracleFromBlock ?? prev?.fromBlock;
+if (!oracle || process.env.REDEPLOY_ORACLE === "1" || (await pub.getCode({ address: oracle })) === undefined) {
+  oracle = await deploy("QuantumRandomOracle", [account.address, p.fee, p.timeout, p.minBondPerSlot]);
+  oracleFromBlock = startBlock.toString();
+  // The deployer runs the first entropy provider node.
+  await send(oracle, "QuantumRandomOracle", "setProvider", [account.address, true]);
+  console.log(`  setProvider(${account.address}) ok`);
+} else {
+  console.log(`  QuantumRandomOracle     ${oracle}  (kept)`);
+}
+const verifier = await deploy("SLHDSAVerifier", []);
+const factory = await deploy("QuantumVaultFactory", [verifier]);
+const market = await deploy("QuantumComputeMarket", [account.address, arbiter, p.bondBps, p.feeBps, p.window]);
+const swap = await deploy("QuantumSwap", []);
+const stream = await deploy("QuantumStream", []);
+const registry = await deploy("NodeRegistry", [account.address, p.minStake, p.unbonding]);
+const interference = await deploy("QuditInterference", [oracle]);
+const faucet = p.faucet ? await deploy("QuditFaucet", [account.address, p.faucet.drip, p.faucet.cooldown, p.faucet.cap]) : undefined;
 
 const out = {
   chainId: net.id,
   deployedAt: new Date().toISOString(),
   deployer: account.address,
   fromBlock: startBlock.toString(),
-  QuantumVaultFactory: factory,
+  oracleFromBlock,
   QuantumRandomOracle: oracle,
+  SLHDSAVerifier: verifier,
+  QuantumVaultFactory: factory,
   QuantumComputeMarket: market,
+  QuantumSwap: swap,
+  QuantumStream: stream,
+  NodeRegistry: registry,
+  QuditInterference: interference,
+  ...(faucet ? { QuditFaucet: faucet } : {}),
 };
-const dir = path.join(root, "..", "shared", "deployments");
 fs.mkdirSync(dir, { recursive: true });
-fs.writeFileSync(path.join(dir, `${net.id}.json`), JSON.stringify(out, null, 2) + "\n");
+fs.writeFileSync(file, JSON.stringify(out, null, 2) + "\n");
 console.log(`Saved shared/deployments/${net.id}.json`);

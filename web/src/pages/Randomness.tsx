@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import { decodeEventLog, decodeFunctionData, getAbiItem, toHex, type Address, type Hex } from "viem";
 import { finalRandomness, leafOf, processProof } from "@shared/entropyTree";
 import { Badge, Button, Card, Code, Field, Input, Mono, NotDeployed, PageHead, Stat, TxNote, type TxState } from "../components/ui";
-import { ABI, SOURCE_LABEL } from "../lib/contracts";
+import { ABI, SOURCE_LABEL, oracleFromBlock } from "../lib/contracts";
+import { getLogsChunked } from "../lib/logs";
 import { useWallet } from "../lib/wallet";
-import { ago, errMsg, eth, short } from "../lib/format";
+import { ago, errMsg, eth, fromDataUri, short } from "../lib/format";
 
 type Req = {
   id: bigint;
@@ -103,12 +104,7 @@ export function Randomness() {
     const lines: string[] = [];
     try {
       const event = getAbiItem({ abi: ABI.oracle, name: "RandomnessFulfilled" }) as any;
-      const logs = await publicClient.getLogs({
-        address: oracle!,
-        event,
-        args: { requestId: r.id },
-        fromBlock: BigInt(deployment!.fromBlock),
-      });
+      const logs = await getLogsChunked(publicClient, { address: oracle!, event, args: { requestId: r.id } }, oracleFromBlock(deployment!));
       if (!logs.length) throw new Error("fulfil event not found");
       const entropy = (logs[0] as any).args.entropy as Hex;
       lines.push(`entropy revealed: ${entropy}`);
@@ -295,6 +291,7 @@ oracle.randomnessOf(id); // 0 while pending`}</Code>
                   <div>
                     Root <Mono>{b.root}</Mono>
                   </div>
+                  <XebTranscript uri={b.proofURI} />
                   <div className="break-all">
                     Evidence:{" "}
                     {b.proofURI.startsWith("http") ? (
@@ -310,8 +307,265 @@ oracle.randomnessOf(id); // 0 while pending`}</Code>
             ))}
             {batches.length === 0 && <p className="text-sm text-dim">No batches committed yet.</p>}
           </div>
+
+          <QuantumArt available={available} />
         </>
       )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ Quantum art (QuditInterference)
+
+type Token = { id: bigint; owner: Address; observed: boolean; image?: string; name?: string; sources?: number };
+
+const ART_PAGE = 12;
+
+function QuantumArt({ available }: { available?: bigint }) {
+  const { deployment, publicClient, getWalletClient, account, chain } = useWallet();
+  const nft = deployment?.QuditInterference;
+  const [price, setPrice] = useState<bigint>();
+  const [supply, setSupply] = useState<bigint>();
+  const [tokens, setTokens] = useState<Token[]>([]);
+  const [shown, setShown] = useState(ART_PAGE);
+  const [mineOnly, setMineOnly] = useState(false);
+  const [mineIds, setMineIds] = useState<bigint[]>();
+  const [mineTokens, setMineTokens] = useState<Token[]>([]);
+  const [err, setErr] = useState("");
+  const [tx, setTx] = useState<TxState>({ status: "idle" });
+
+  const readToken = useCallback(
+    async (id: bigint): Promise<Token> => {
+      const a = { address: nft!, abi: ABI.interference } as const;
+      const [owner, uri] = (await Promise.all([
+        publicClient.readContract({ ...a, functionName: "ownerOf", args: [id] }),
+        publicClient.readContract({ ...a, functionName: "tokenURI", args: [id] }),
+      ])) as [Address, string];
+      const meta = fromDataUri<{ name?: string; image?: string; attributes?: { trait_type: string; value: unknown }[] }>(uri);
+      const state = meta?.attributes?.find((t) => t.trait_type === "state")?.value;
+      const sources = meta?.attributes?.find((t) => t.trait_type === "sources")?.value;
+      return { id, owner, observed: state === "observed", image: meta?.image, name: meta?.name, sources: typeof sources === "number" ? sources : undefined };
+    },
+    [nft, publicClient],
+  );
+
+  const load = useCallback(async () => {
+    if (!nft) return;
+    const a = { address: nft, abi: ABI.interference } as const;
+    const [p, s] = (await Promise.all([
+      publicClient.readContract({ ...a, functionName: "mintPrice" }),
+      publicClient.readContract({ ...a, functionName: "totalSupply" }),
+    ])) as bigint[];
+    setPrice(p);
+    setSupply(s);
+    const ids: bigint[] = [];
+    for (let i = s - 1n; i >= 0n && ids.length < shown; i--) ids.push(i);
+    setTokens(await Promise.all(ids.map(readToken)));
+    setErr("");
+  }, [nft, publicClient, shown, readToken]);
+
+  useEffect(() => {
+    load().catch((e) => setErr(errMsg(e)));
+    const t = setInterval(() => load().catch(() => {}), 15000);
+    return () => clearInterval(t);
+  }, [load]);
+
+  // "My tokens": every token ever transferred to the account, kept if the account still owns it.
+  useEffect(() => {
+    setMineIds(undefined);
+    setMineTokens([]);
+    if (!nft || !account || !mineOnly || !deployment) return;
+    let stop = false;
+    (async () => {
+      const event = getAbiItem({ abi: ABI.interference, name: "Transfer" }) as any;
+      const logs = await getLogsChunked(publicClient, { address: nft, event, args: { to: account } }, BigInt(deployment.fromBlock));
+      const ids = [...new Set(logs.map((l: any) => l.args.tokenId as bigint))].sort((x, y) => (x > y ? -1 : 1));
+      const owned = (await Promise.all(ids.map(readToken))).filter((t) => t.owner.toLowerCase() === account.toLowerCase());
+      if (!stop) {
+        setMineIds(owned.map((t) => t.id));
+        setMineTokens(owned);
+      }
+    })().catch((e) => !stop && setErr(errMsg(e)));
+    return () => {
+      stop = true;
+    };
+  }, [nft, account, mineOnly, deployment, publicClient, readToken, tx.status]);
+
+  // Refresh unobserved "my" tokens while waiting for the oracle callback.
+  useEffect(() => {
+    if (!mineOnly || !mineTokens.some((t) => !t.observed)) return;
+    const t = setInterval(async () => {
+      try {
+        setMineTokens(await Promise.all(mineTokens.map((x) => (x.observed ? x : readToken(x.id)))));
+      } catch {}
+    }, 10000);
+    return () => clearInterval(t);
+  }, [mineOnly, mineTokens, readToken]);
+
+  const mint = async () => {
+    if (!nft || price === undefined) return;
+    setTx({ status: "pending", message: "Minting" });
+    try {
+      const fresh = (await publicClient.readContract({ address: nft, abi: ABI.interference, functionName: "mintPrice" })) as bigint;
+      const wc = await getWalletClient();
+      const hash = await wc.writeContract({ address: nft, abi: ABI.interference, functionName: "mint", value: fresh, chain, account: wc.account });
+      setTx({ status: "pending", hash, message: "Minting" });
+      const r = await publicClient.waitForTransactionReceipt({ hash });
+      if (r.status !== "success") throw new Error("Transaction reverted");
+      let minted: bigint | undefined;
+      for (const log of r.logs) {
+        if (log.address.toLowerCase() !== nft.toLowerCase()) continue;
+        try {
+          const d = decodeEventLog({ abi: ABI.interference, data: log.data, topics: log.topics });
+          if (d.eventName === "Transfer") minted = (d.args as any).tokenId;
+        } catch {}
+      }
+      setTx({
+        status: "done",
+        hash,
+        message: `Minted${minted !== undefined ? ` #${minted}` : ""}. It stays unobserved until the oracle delivers its random word, usually within a few blocks.`,
+      });
+      load().catch(() => {});
+    } catch (e) {
+      setTx({ status: "error", message: errMsg(e) });
+    }
+  };
+
+  const list = mineOnly ? mineTokens : tokens;
+
+  return (
+    <>
+      <h2 className="mb-4 mt-10 text-lg font-semibold">Quantum art</h2>
+      {!nft ? (
+        <Card>
+          <p className="text-sm text-dim">
+            Qudit Interference, an on-chain NFT drawn from one quantum random word, is not deployed on {chain.name} yet.
+          </p>
+        </Card>
+      ) : (
+        <div className="space-y-5">
+          <Card
+            title="Qudit Interference"
+            right={<span className="text-xs text-dim">{supply !== undefined ? `${supply} minted` : ""}</span>}
+          >
+            <div className="grid gap-5 md:grid-cols-[1fr_auto] md:items-center">
+              <p className="text-sm text-mute">
+                Each mint pays the oracle fee and requests one random word. Until the provider delivers it the token is{" "}
+                <span className="text-fg">unobserved</span>; after the callback its interference pattern is drawn fully on chain from that word and
+                fixed forever. Nobody, including the minter and the provider, can pick the pattern. Open edition, no cap.
+              </p>
+              <div className="flex flex-col items-stretch gap-2 md:w-56">
+                <Button onClick={mint} disabled={tx.status === "pending" || price === undefined || available === 0n}>
+                  {available === 0n ? "No entropy available right now" : account ? `Mint · ${eth(price)} ETH` : "Connect wallet & mint"}
+                </Button>
+                <span className="text-center text-xs text-dim">price = oracle fee, paid to the oracle</span>
+              </div>
+            </div>
+            <TxNote tx={tx} />
+          </Card>
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => setMineOnly(false)}
+              className={`rounded-md border px-2.5 py-1 text-xs ${!mineOnly ? "border-q/50 bg-q/10 text-q" : "border-line-2 text-mute hover:text-fg"}`}
+            >
+              Recent
+            </button>
+            <button
+              onClick={() => setMineOnly(true)}
+              disabled={!account}
+              title={account ? "" : "Connect a wallet to see your tokens"}
+              className={`rounded-md border px-2.5 py-1 text-xs disabled:opacity-40 ${mineOnly ? "border-q/50 bg-q/10 text-q" : "border-line-2 text-mute hover:text-fg"}`}
+            >
+              My tokens
+            </button>
+            {err && <span className="ml-auto text-xs text-bad">{err}</span>}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {list.map((t) => (
+              <a key={String(t.id)} href={`#/explorer/token:${t.id}`} className="group rounded-2xl border border-line bg-panel p-2 transition hover:border-line-2">
+                {t.image ? (
+                  <img src={t.image} alt={t.name ?? `#${t.id}`} className="aspect-square w-full rounded-xl" loading="lazy" />
+                ) : (
+                  <div className="flex aspect-square w-full items-center justify-center rounded-xl bg-ink text-xs text-dim">no image</div>
+                )}
+                <div className="flex items-center gap-2 px-1 pb-1 pt-2">
+                  <span className="font-mono text-sm">#{String(t.id)}</span>
+                  {t.observed ? <Badge tone="ok">observed{t.sources ? ` · ${t.sources} src` : ""}</Badge> : <Badge tone="warn">unobserved</Badge>}
+                  <span className="ml-auto font-mono text-xs text-dim" title={t.owner}>
+                    {account && t.owner.toLowerCase() === account.toLowerCase() ? "you" : short(t.owner)}
+                  </span>
+                </div>
+              </a>
+            ))}
+          </div>
+          {list.length === 0 && (
+            <p className="text-sm text-dim">
+              {mineOnly ? (mineIds === undefined ? "Looking up your tokens…" : "You don't own any Qudit Interference tokens yet.") : supply === 0n ? "Nothing minted yet." : "Loading…"}
+            </p>
+          )}
+          {!mineOnly && supply !== undefined && BigInt(tokens.length) < supply && tokens.length >= shown && (
+            <div className="text-center">
+              <Button variant="ghost" onClick={() => setShown((n) => n + ART_PAGE)}>
+                Show older
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+type Transcript = {
+  backend: string;
+  jobId: string;
+  seed: string;
+  extractorSeed?: string;
+  numQubits: number;
+  depth: number;
+  shots: number;
+  xeb: number;
+  idealXeb?: number;
+  extractor: string;
+  hMinPerBit?: number;
+  rawBits: number;
+  outBits: number;
+  physicalQubits?: number[];
+};
+
+/** Random-circuit-sampling transcript committed with ibm-xeb batches ("ibm-xeb:" + JSON). */
+function XebTranscript({ uri }: { uri: string }) {
+  if (!uri.startsWith("ibm-xeb:")) return null;
+  let t: Transcript;
+  try {
+    t = JSON.parse(uri.slice("ibm-xeb:".length));
+  } catch {
+    return null;
+  }
+  const rows: [string, string][] = [
+    ["Backend / IBM job", `${t.backend} · ${t.jobId}`],
+    ["Circuit", `${t.numQubits} qubits × depth ${t.depth}, ${t.shots} shots, seed ${t.seed.slice(0, 18)}…`],
+    ["Linear XEB", `${t.xeb.toFixed(4)}${t.idealXeb !== undefined ? ` (noiseless device: ${t.idealXeb.toFixed(3)})` : ""}`],
+    ["Extractor", `${t.extractor}: ${t.rawBits} raw bits → ${t.outBits} output bits${t.hMinPerBit ? `, assumed min-entropy ${t.hMinPerBit.toFixed(3)}/bit` : ""}`],
+  ];
+  if (t.physicalQubits) rows.push(["Physical qubits", t.physicalQubits.join(", ")]);
+  return (
+    <div className="my-2 rounded-lg border border-q/25 bg-q/5 p-3">
+      <div className="mb-1.5 font-mono text-[11px] uppercase tracking-wider text-q">Random-circuit sampling transcript</div>
+      <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr]">
+        {rows.map(([k, v]) => (
+          <div key={k} className="contents">
+            <dt className="text-dim">{k}</dt>
+            <dd className="break-all font-mono text-fg/90">{v}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-2 text-[11px] text-dim">
+        XEB above 0 means the samples correlate with the circuit's ideal output, which a classical guesser without the circuit cannot fake cheaply. It
+        is evidence published with the batch, not a proof checked on chain.
+      </p>
     </div>
   );
 }

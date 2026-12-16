@@ -56,6 +56,22 @@ contract QuantumComputeMarket is Ownable, ReentrancyGuard {
     mapping(uint256 => string) public resultURI;
     mapping(uint256 => string) public backendOf; // e.g. "ibm_kingston:job/<id>"
 
+    /// @notice A reusable quantum program (circuit template or QUBO model) published by a
+    ///         developer, who earns a royalty from every job that runs it.
+    struct Program {
+        address developer;
+        uint16 royaltyBps;
+        bool active;
+        bytes32 codeHash; // keccak256 of the program source
+        string name;
+        string uri; // program source, e.g. data: URI or ipfs://
+    }
+
+    uint16 public constant MAX_ROYALTY_BPS = 2_000;
+    Program[] internal _programs; // id 0 is reserved for "no program"
+    mapping(uint256 => uint256) public programOf; // jobId => programId
+    mapping(uint256 => uint16) public royaltyOf; // jobId => royalty snapshot
+
     event ParamsSet(address arbiter, uint16 bondBps, uint16 protocolFeeBps, uint64 challengeWindow, address feeRecipient);
     event JobPosted(uint256 indexed jobId, address indexed requester, address token, uint256 reward, bytes32 specHash, string specURI, uint64 deadline);
     event JobClaimed(uint256 indexed jobId, address indexed solver, uint256 bond);
@@ -63,6 +79,10 @@ contract QuantumComputeMarket is Ownable, ReentrancyGuard {
     event JobDisputed(uint256 indexed jobId);
     event JobCompleted(uint256 indexed jobId, address indexed paidTo, uint256 amount);
     event JobCancelled(uint256 indexed jobId, uint256 refunded);
+    event ProgramRegistered(uint256 indexed programId, address indexed developer, string name, bytes32 codeHash, string uri, uint16 royaltyBps);
+    event ProgramUpdated(uint256 indexed programId, bool active, uint16 royaltyBps);
+    event ProgramJobPosted(uint256 indexed jobId, uint256 indexed programId, uint16 royaltyBps);
+    event RoyaltyPaid(uint256 indexed jobId, uint256 indexed programId, address indexed developer, uint256 amount);
 
     error BadParams();
     error BadStatus();
@@ -72,11 +92,13 @@ contract QuantumComputeMarket is Ownable, ReentrancyGuard {
     error DeadlinePassed();
     error TooEarly();
     error BadValue();
+    error NotDeveloper();
 
     constructor(address initialOwner, address initialArbiter, uint16 initialBondBps, uint16 initialFeeBps, uint64 initialWindow)
         Ownable(initialOwner)
     {
         _setParams(initialArbiter, initialBondBps, initialFeeBps, initialWindow, initialOwner);
+        _programs.push(); // reserve id 0
     }
 
     function setParams(address newArbiter, uint16 newBondBps, uint16 newFeeBps, uint64 newWindow, address newFeeRecipient)
@@ -86,11 +108,71 @@ contract QuantumComputeMarket is Ownable, ReentrancyGuard {
         _setParams(newArbiter, newBondBps, newFeeBps, newWindow, newFeeRecipient);
     }
 
+    // ---------------------------------------------------------------- programs
+
+    function registerProgram(string calldata name, bytes32 codeHash, string calldata uri, uint16 royaltyBps)
+        external
+        returns (uint256 programId)
+    {
+        if (bytes(name).length == 0 || codeHash == bytes32(0) || royaltyBps > MAX_ROYALTY_BPS) revert BadParams();
+        programId = _programs.length;
+        _programs.push(Program(msg.sender, royaltyBps, true, codeHash, name, uri));
+        emit ProgramRegistered(programId, msg.sender, name, codeHash, uri, royaltyBps);
+    }
+
+    /// @notice Developers can pause a program or change its royalty for future jobs.
+    function updateProgram(uint256 programId, bool active, uint16 royaltyBps) external {
+        Program storage p = _program(programId);
+        if (msg.sender != p.developer) revert NotDeveloper();
+        if (royaltyBps > MAX_ROYALTY_BPS) revert BadParams();
+        p.active = active;
+        p.royaltyBps = royaltyBps;
+        emit ProgramUpdated(programId, active, royaltyBps);
+    }
+
+    /// @notice Post a job that runs a registered program. `specHash`/`uri` describe the concrete
+    ///         run (program inputs and shots); the royalty is fixed at posting time.
+    function postProgramJob(
+        uint256 programId,
+        address token,
+        uint256 reward,
+        bytes32 specHash,
+        string calldata uri,
+        uint64 deadline
+    ) external payable returns (uint256 jobId) {
+        Program storage p = _program(programId);
+        if (!p.active) revert BadParams();
+        jobId = _post(token, reward, specHash, uri, deadline);
+        programOf[jobId] = programId;
+        royaltyOf[jobId] = p.royaltyBps;
+        emit ProgramJobPosted(jobId, programId, p.royaltyBps);
+    }
+
+    function getProgram(uint256 programId) external view returns (Program memory) {
+        return _program(programId);
+    }
+
+    function programCount() external view returns (uint256) {
+        return _programs.length - 1;
+    }
+
+    function _program(uint256 programId) internal view returns (Program storage) {
+        if (programId == 0 || programId >= _programs.length) revert BadParams();
+        return _programs[programId];
+    }
+
     // ---------------------------------------------------------------- requester
 
     function postJob(address token, uint256 reward, bytes32 specHash, string calldata uri, uint64 deadline)
         external
         payable
+        returns (uint256 jobId)
+    {
+        return _post(token, reward, specHash, uri, deadline);
+    }
+
+    function _post(address token, uint256 reward, bytes32 specHash, string calldata uri, uint64 deadline)
+        internal
         nonReentrant
         returns (uint256 jobId)
     {
@@ -217,8 +299,15 @@ contract QuantumComputeMarket is Ownable, ReentrancyGuard {
     function _paySolver(uint256 jobId, Job storage j) internal {
         j.status = Status.Completed;
         uint256 fee = (j.reward * protocolFeeBps) / 10_000;
-        uint256 amount = j.reward - fee + j.bond;
+        uint256 royalty = (j.reward * royaltyOf[jobId]) / 10_000;
+        uint256 amount = j.reward - fee - royalty + j.bond;
         if (fee > 0) _push(j.token, feeRecipient, fee);
+        if (royalty > 0) {
+            uint256 pid = programOf[jobId];
+            address dev = _programs[pid].developer;
+            _push(j.token, dev, royalty);
+            emit RoyaltyPaid(jobId, pid, dev, royalty);
+        }
         _push(j.token, j.solver, amount);
         emit JobCompleted(jobId, j.solver, amount);
     }

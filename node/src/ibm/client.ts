@@ -18,6 +18,25 @@ export type Device = {
   maxShots: number;
 };
 
+export type BackendReport = {
+  name: string;
+  qubits: number;
+  processor: string | null;
+  online: boolean;
+  status: string;
+  queue: number;
+  basisGates: string[];
+  maxShots: number;
+  couplers: number;
+  operationalQubits: number | null;
+  medianReadoutError: number | null;
+  medianT1us: number | null;
+  medianT2us: number | null;
+  medianSxError: number | null;
+  medianCzError: number | null;
+  calibratedAt: string | null;
+};
+
 export type JobStatus = "Queued" | "Running" | "Completed" | "Failed" | "Cancelled" | string;
 
 export class IbmClient {
@@ -121,6 +140,41 @@ export class IbmClient {
     const d: Device = { name, numQubits: n, edges, readoutError: (q) => ro[q], usable: (q) => ok[q] && ro[q] < 0.2, maxShots: Number(conf.max_shots ?? 100000) };
     this.devices.set(name, { at: Date.now(), d });
     return d;
+  }
+
+  /** Public catalog entry: live status plus median calibration numbers from /properties. */
+  async report(name: string): Promise<BackendReport> {
+    const [conf, st] = await Promise.all([this.call(`/backends/${name}/configuration`), this.call(`/backends/${name}/status`)]);
+    let props: any = {};
+    try {
+      props = await this.call(`/backends/${name}/properties`);
+    } catch {}
+    const med = (xs: number[]) => {
+      const v = xs.filter(Number.isFinite).sort((a, b) => a - b);
+      return v.length ? v[Math.floor(v.length / 2)] : null;
+    };
+    const perQubit = (key: string) => (props.qubits ?? []).map((l: any[]) => (l ?? []).find((p) => p.name === key)?.value as number);
+    const gateErr = (gate: string) =>
+      (props.gates ?? []).filter((g: any) => g.gate === gate).map((g: any) => (g.parameters ?? []).find((p: any) => p.name === "gate_error")?.value as number).filter((e: number) => e < 0.5);
+    const operational = perQubit("operational").filter((v: number) => v !== 0).length;
+    return {
+      name,
+      qubits: Number(conf.n_qubits),
+      processor: conf.processor_type ? `${conf.processor_type.family ?? ""} ${conf.processor_type.revision ?? ""}`.trim() : null,
+      online: !(st.state === false || st.status === "offline" || st.status === "maintenance"),
+      status: String(st.status ?? (st.state ? "online" : "offline")),
+      queue: Number(st.length_queue ?? 0),
+      basisGates: conf.basis_gates ?? [],
+      maxShots: Number(conf.max_shots ?? 0),
+      couplers: Array.isArray(conf.coupling_map) ? new Set(conf.coupling_map.map(([a, b]: number[]) => (a < b ? `${a},${b}` : `${b},${a}`))).size : 0,
+      operationalQubits: (props.qubits ?? []).length ? operational : null,
+      medianReadoutError: med(perQubit("readout_error")),
+      medianT1us: med(perQubit("T1")),
+      medianT2us: med(perQubit("T2")),
+      medianSxError: med(gateErr("sx")),
+      medianCzError: med([...gateErr("cz"), ...gateErr("ecr")]),
+      calibratedAt: props.last_update_date ?? null,
+    };
   }
 
   async submitSampler(backend: string, isaQasm: string, shots: number): Promise<string> {

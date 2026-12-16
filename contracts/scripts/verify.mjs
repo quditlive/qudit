@@ -36,11 +36,17 @@ for (const key of Object.keys(out.sources)) sources[key] ??= { content: fs.readF
 const standardInput = JSON.stringify({ language: "Solidity", sources, settings: { ...settings, outputSelection: { "*": { "*": ["abi", "evm.bytecode", "evm.deployedBytecode", "metadata"] } } } });
 const compilerVersion = "v" + solc.version().replace(/\.Emscripten.*$/, "");
 
+// The oracle is kept across redeploys and was verified with its original source set.
 const targets = [
+  ["SLHDSAVerifier", "contracts/pq/SLHDSAVerifier.sol"],
   ["QuantumVaultFactory", "contracts/vault/QuantumVaultFactory.sol"],
-  ["QuantumRandomOracle", "contracts/random/QuantumRandomOracle.sol"],
   ["QuantumComputeMarket", "contracts/compute/QuantumComputeMarket.sol"],
-];
+  ["QuantumSwap", "contracts/swap/QuantumSwap.sol"],
+  ["QuantumStream", "contracts/stream/QuantumStream.sol"],
+  ["NodeRegistry", "contracts/network/NodeRegistry.sol"],
+  ["QuditInterference", "contracts/nft/QuditInterference.sol"],
+  ["QuditFaucet", "contracts/network/QuditFaucet.sol"],
+].filter(([n]) => deployment[n]);
 
 if (process.argv[3] === "sourcify") {
   const SRC = "https://sourcify.dev/server";

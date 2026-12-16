@@ -252,4 +252,19 @@ export const PRESETS: Record<string, { title: string; desc: string; qasm: string
     desc: "Amplitude amplification finds the marked item with high probability after 2 iterations.",
     qasm: `OPENQASM 3.0;\nqubit[3] q;\nbit[3] c;\nh q;\n// oracle marks |101>\nx q[1];\nh q[2];\nccx q[0], q[1], q[2];\nh q[2];\nx q[1];\n// diffuser\nh q;\nx q;\nh q[2];\nccx q[0], q[1], q[2];\nh q[2];\nx q;\nh q;\n// second iteration\nx q[1];\nh q[2];\nccx q[0], q[1], q[2];\nh q[2];\nx q[1];\nh q;\nx q;\nh q[2];\nccx q[0], q[1], q[2];\nh q[2];\nx q;\nh q;\nc = measure q;\n`,
   },
+  bv: {
+    title: "Bernstein–Vazirani (secret 1011)",
+    desc: "Recovers a hidden 4-bit string with one query to the oracle; a classical algorithm needs four. Qubits 0–3 read 1011, qubit 4 is the ancilla.",
+    qasm: `OPENQASM 3.0;\nqubit[5] q;\nbit[5] c;\n// ancilla in |->\nx q[4];\nh q;\n// oracle f(x) = s·x with s = 1011 (bits 0, 1, 3)\ncx q[0], q[4];\ncx q[1], q[4];\ncx q[3], q[4];\nh q[0];\nh q[1];\nh q[2];\nh q[3];\nh q[4];\nc = measure q;\n`,
+  },
+  dj: {
+    title: "Deutsch–Jozsa (balanced oracle)",
+    desc: "Decides constant vs balanced in one query. A balanced oracle never returns 000 on the input register; here it always reads 111.",
+    qasm: `OPENQASM 3.0;\nqubit[4] q;\nbit[4] c;\nx q[3];\nh q;\n// balanced oracle: f(x) = x0 xor x1 xor x2\ncx q[0], q[3];\ncx q[1], q[3];\ncx q[2], q[3];\nh q[0];\nh q[1];\nh q[2];\nh q[3];\nc = measure q;\n`,
+  },
+  qpe: {
+    title: "Phase estimation (T gate, 3 bits)",
+    desc: "Estimates the eigenphase 1/8 of the T gate with three counting qubits and an inverse QFT. Counting qubits read 001; qubit 3 is the eigenstate |1>.",
+    qasm: `OPENQASM 3.0;\nqubit[4] q;\nbit[4] c;\nx q[3];\nh q[0];\nh q[1];\nh q[2];\n// controlled-U^(2^k), U = T = phase(pi/4)\ncp(pi/4) q[0], q[3];\ncp(pi/2) q[1], q[3];\ncp(pi) q[2], q[3];\n// inverse QFT on q[0..2]\nswap q[0], q[2];\nh q[0];\ncp(-pi/2) q[0], q[1];\nh q[1];\ncp(-pi/4) q[0], q[2];\ncp(-pi/2) q[1], q[2];\nh q[2];\nc = measure q;\n`,
+  },
 };

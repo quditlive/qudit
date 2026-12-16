@@ -1,5 +1,16 @@
 [
   {
+    "inputs": [
+      {
+        "internalType": "contract ISLHDSAVerifier",
+        "name": "verifier",
+        "type": "address"
+      }
+    ],
+    "stateMutability": "nonpayable",
+    "type": "constructor"
+  },
+  {
     "anonymous": false,
     "inputs": [
       {
@@ -9,16 +20,28 @@
         "type": "address"
       },
       {
-        "indexed": true,
-        "internalType": "bytes32",
-        "name": "initialPkHash",
-        "type": "bytes32"
-      },
-      {
         "indexed": false,
         "internalType": "bytes32",
         "name": "salt",
         "type": "bytes32"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint8",
+        "name": "threshold",
+        "type": "uint8"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "signerCount",
+        "type": "uint256"
+      },
+      {
+        "indexed": false,
+        "internalType": "bool",
+        "name": "hasRecovery",
+        "type": "bool"
       }
     ],
     "name": "VaultCreated",
@@ -27,9 +50,24 @@
   {
     "inputs": [
       {
-        "internalType": "bytes32",
-        "name": "initialPkHash",
-        "type": "bytes32"
+        "internalType": "bytes32[]",
+        "name": "signers",
+        "type": "bytes32[]"
+      },
+      {
+        "internalType": "uint8",
+        "name": "threshold",
+        "type": "uint8"
+      },
+      {
+        "internalType": "bytes",
+        "name": "recoveryKey",
+        "type": "bytes"
+      },
+      {
+        "internalType": "uint64",
+        "name": "recoveryDelay",
+        "type": "uint64"
       },
       {
         "internalType": "bytes32",
@@ -51,9 +89,24 @@
   {
     "inputs": [
       {
-        "internalType": "bytes32",
-        "name": "initialPkHash",
-        "type": "bytes32"
+        "internalType": "bytes32[]",
+        "name": "signers",
+        "type": "bytes32[]"
+      },
+      {
+        "internalType": "uint8",
+        "name": "threshold",
+        "type": "uint8"
+      },
+      {
+        "internalType": "bytes",
+        "name": "recoveryKey",
+        "type": "bytes"
+      },
+      {
+        "internalType": "uint64",
+        "name": "recoveryDelay",
+        "type": "uint64"
       },
       {
         "internalType": "bytes32",
@@ -65,6 +118,19 @@
     "outputs": [
       {
         "internalType": "address",
+        "name": "",
+        "type": "address"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "slhdsa",
+    "outputs": [
+      {
+        "internalType": "contract ISLHDSAVerifier",
         "name": "",
         "type": "address"
       }

@@ -2,6 +2,7 @@ import { formatEther } from "viem";
 import { loadConfig } from "./config.ts";
 import { Provider } from "./provider.ts";
 import { Solver } from "./solver.ts";
+import { Registrar } from "./registry.ts";
 
 const cfg = loadConfig();
 const bal = await cfg.pub.getBalance({ address: cfg.account.address });
@@ -17,6 +18,9 @@ if (cfg.roles.has("solver")) {
   const s = new Solver(cfg);
   loops.push({ name: "solver", tick: () => s.tick() });
 }
+
+const registrar = new Registrar(cfg);
+if (registrar.enabled && process.env.REGISTRY !== "off") loops.push({ name: "registry", tick: () => registrar.tick() });
 
 let stopping = false;
 process.on("SIGINT", () => {
