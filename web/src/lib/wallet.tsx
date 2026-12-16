@@ -9,7 +9,7 @@ import {
   type PublicClient,
   type WalletClient,
 } from "viem";
-import { CHAINS, rhTestnet, type SupportedChain } from "./chains";
+import { CHAINS, rhMainnet, type SupportedChain } from "./chains";
 import { deploymentFor, type Deployment } from "./contracts";
 
 type Eip1193 = { request(args: { method: string; params?: unknown[] }): Promise<any>; on?: Function; removeListener?: Function };
@@ -36,8 +36,8 @@ const Ctx = createContext<WalletState | null>(null);
 
 export function WalletProvider({ children }: { children: ReactNode }) {
   const [chain, setChainState] = useState<SupportedChain>(() => {
-    const saved = Number(localStorage.getItem("sp.chain"));
-    return CHAINS.find((c) => c.id === saved) ?? rhTestnet;
+    const saved = Number(localStorage.getItem("qudit.chain"));
+    return CHAINS.find((c) => c.id === saved) ?? rhMainnet;
   });
   const [account, setAccount] = useState<Address>();
   const [walletChainId, setWalletChainId] = useState<number>();
@@ -46,7 +46,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   const publicClient = useMemo(() => createPublicClient({ chain, transport: http() }) as PublicClient, [chain]);
 
   const setChain = (c: SupportedChain) => {
-    localStorage.setItem("sp.chain", String(c.id));
+    localStorage.setItem("qudit.chain", String(c.id));
     setChainState(c);
   };
 

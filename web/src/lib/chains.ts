@@ -29,7 +29,7 @@ export const localDevnet = defineChain({
 
 export type SupportedChain = typeof rhTestnet | typeof rhMainnet | typeof localDevnet;
 /** The local devnet is only offered by `npm run dev`. */
-export const CHAINS: readonly SupportedChain[] = import.meta.env.DEV ? [rhTestnet, rhMainnet, localDevnet] : [rhTestnet, rhMainnet];
+export const CHAINS: readonly SupportedChain[] = import.meta.env.DEV ? [rhMainnet, rhTestnet, localDevnet] : [rhMainnet, rhTestnet];
 
 /** Known mainnet ERC-20s (addresses from docs.robinhood.com and on-chain checks, 2026-12-16). */
 export const KNOWN_TOKENS: Record<number, { symbol: string; address: Address; decimals: number }[]> = {
