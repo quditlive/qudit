@@ -1,6 +1,6 @@
 # Qudit Protocol
 
-Quantum infrastructure for Robinhood Chain. Three on-chain modules and the off-chain node that serves them:
+Quantum infrastructure for Robinhood Chain — [qudit.live](https://qudit.live). Three on-chain modules and the off-chain node that serves them:
 
 - **Quantum randomness oracle.** 256-bit random values whose entropy is measured on an IBM quantum processor, committed on chain in Merkle batches before any request exists, and revealed with a proof. Robinhood Chain has no VRF service; this fills that gap.
 - **Quantum compute market.** Post an OpenQASM circuit with an escrowed reward. A bonded solver runs it on IBM quantum hardware and publishes the measured counts together with the IBM job id. Payment is released after a challenge window.
