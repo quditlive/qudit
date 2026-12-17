@@ -6,7 +6,7 @@ import { Histogram } from "../components/Histogram";
 import { Picker } from "../components/Picker";
 import { ABI } from "../lib/contracts";
 import { useWallet } from "../lib/wallet";
-import { navigate, usePath } from "../lib/router";
+import { navigate, useQuery } from "../lib/router";
 import { JobList, encodeSpec, useJobs, useSend, type QasmSpec } from "./compute/jobs";
 import { Optimize } from "./compute/Optimize";
 import { Programs } from "./compute/Programs";
@@ -23,8 +23,8 @@ const TABS = [
 type Tab = (typeof TABS)[number][0];
 
 function useTab(): [Tab, (t: Tab) => void] {
-  const t = (usePath()[1] as Tab) || "playground";
-  return [TABS.some(([k]) => k === t) ? t : "playground", (x) => navigate(`/compute/${x}`, { replace: true })];
+  const t = (useQuery("tab") as Tab) || "playground";
+  return [TABS.some(([k]) => k === t) ? t : "playground", (x) => navigate(x === "playground" ? "/compute" : `/compute?tab=${x}`, { replace: true })];
 }
 
 export function Compute() {

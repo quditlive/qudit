@@ -5,7 +5,7 @@ import { ABI, JOB_STATUS, oracleFromBlock, SOURCE_LABEL, SWAP_KIND, type Deploym
 import { explorerAddress, explorerTx } from "../lib/chains";
 import { byNewest, decodeQuditLogs, earliestBlock, feedEvents, getLogsChunked, quditSources, type Module, type QLog, type Source } from "../lib/logs";
 import { useWallet } from "../lib/wallet";
-import { navigate, usePath } from "../lib/router";
+import { navigate, useQuery } from "../lib/router";
 import { ago, errMsg, eth, fromDataUri, short } from "../lib/format";
 
 const WINDOW = 200_000n;
@@ -74,14 +74,7 @@ function parseQuery(raw: string): Query {
   return { kind: "invalid", text: q };
 }
 
-const hashQuery = () => {
-  const rest = window.location.pathname.split("/").slice(2).join("/");
-  try {
-    return decodeURIComponent(rest);
-  } catch {
-    return rest;
-  }
-};
+const hashQuery = () => new URLSearchParams(window.location.search).get("q") ?? "";
 
 function fmtTime(v: bigint) {
   if (v === 0n) return "—";
@@ -469,15 +462,15 @@ export function Explorer() {
   const [times, setTimes] = useState<Map<string, bigint>>(new Map());
   const gen = useRef(0);
 
-  // Follow the URL (/explorer/<query>) so rows elsewhere can link here.
-  const urlQuery = usePath().slice(1).join("/");
+  // Follow the URL (/explorer?q=<query>) so rows elsewhere can link here.
+  const urlQuery = useQuery("q");
   useEffect(() => {
     setQText(urlQuery);
     setInput(urlQuery);
   }, [urlQuery]);
 
   const search = useCallback((q: string) => {
-    navigate(q.trim() ? `/explorer/${encodeURIComponent(q.trim())}` : "/explorer");
+    navigate(q.trim() ? `/explorer?q=${encodeURIComponent(q.trim())}` : "/explorer");
   }, []);
 
   const scan = useCallback(

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useWallet } from "./lib/wallet";
-import { CHAINS } from "./lib/chains";
+import { CHAINS, explorerAddress } from "./lib/chains";
 import { formatEther } from "viem";
 import { short } from "./lib/format";
 import { Home } from "./pages/Home";
@@ -66,48 +66,107 @@ function AccountMenu() {
     publicClient.getBalance({ address: account }).then(setBalance).catch(() => setBalance(undefined));
   }, [open, account, publicClient]);
   if (!account) return null;
+  const testnet = chain.id !== 4663;
   return (
     <div ref={box} className="relative">
       <button
         onClick={() => setOpen((o) => !o)}
-        className="rounded-lg border border-line-2 bg-panel px-2.5 py-1.5 font-mono text-xs text-fg hover:border-q"
+        className={`flex items-center gap-2 rounded-lg border bg-panel py-1.5 pl-1.5 pr-2.5 font-mono text-xs text-fg transition ${open ? "border-q/60" : "border-line-2 hover:border-mute"}`}
       >
+        <Avatar address={account} size={18} />
         {short(account)}
       </button>
       {open && (
-        <div className="fixed inset-x-3 top-[3.75rem] z-50 rounded-xl border border-line-2 bg-panel p-4 text-xs shadow-2xl shadow-black/60 sm:absolute sm:inset-x-auto sm:right-0 sm:top-10 sm:w-80">
-          {label && <div className="truncate text-mute">{label}</div>}
-          <div className="mt-1 break-all font-mono text-fg">{account}</div>
-          <div className="mt-2 text-mute">
-            Balance on {chain.name}: <span className="text-fg">{balance === undefined ? "…" : `${formatEther(balance)} ETH`}</span>
+        <div className="pop-in card fixed inset-x-3 top-[3.75rem] z-50 overflow-hidden rounded-2xl border border-line-2 bg-gradient-to-b from-panel-2 to-panel shadow-2xl shadow-black/60 sm:absolute sm:inset-x-auto sm:right-0 sm:top-11 sm:w-[22rem]">
+          <div className="flex items-center gap-3 px-5 pt-5">
+            <Avatar address={account} size={40} />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[15px] font-medium tracking-tight text-fg">{label || short(account)}</div>
+              <div className="mt-0.5 font-mono text-[11px] text-dim">{embedded ? "Embedded wallet · Privy" : "Browser wallet"}</div>
+            </div>
+            <span className="flex shrink-0 items-center gap-1.5 rounded-full border border-line-2 px-2 py-0.5 font-mono text-[10.5px] text-mute">
+              <span className={`h-1.5 w-1.5 rounded-full ${testnet ? "bg-v" : "bg-q"}`} />
+              {testnet ? "Testnet" : "Mainnet"}
+            </span>
           </div>
-          {embedded && (
-            <p className="mt-2 text-dim">
-              Embedded wallet secured by Privy. To fund it, send ETH on {chain.name} to the address above.
-            </p>
-          )}
-          <div className="mt-3 flex gap-2">
+
+          <div className="px-5 pt-5">
+            <div className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-mute">Balance</div>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="text-4xl font-light tabular-nums tracking-tight text-fg">
+                {balance === undefined ? <span className="inline-block h-8 w-20 animate-pulse rounded bg-line-2 align-middle" /> : Number(formatEther(balance)).toLocaleString("en-US", { maximumFractionDigits: 6 })}
+              </span>
+              <span className="text-sm text-mute">ETH</span>
+            </div>
+            <div className="mt-0.5 text-xs text-dim">on {chain.name}</div>
+          </div>
+
+          <div className="px-5 pt-4">
             <button
-              onClick={() => navigator.clipboard.writeText(account).then(() => setCopied(true))}
-              className="rounded-md border border-line-2 px-2.5 py-1 hover:text-q"
+              onClick={() => navigator.clipboard.writeText(account).then(() => (setCopied(true), setTimeout(() => setCopied(false), 1500)))}
+              className="group flex w-full items-center gap-3 rounded-xl border border-line bg-ink/70 px-3 py-2.5 text-left transition hover:border-q/40"
+              title="Copy address"
             >
-              {copied ? "Copied" : "Copy address"}
+              <span className="min-w-0 flex-1 break-all font-mono text-[11.5px] leading-relaxed text-fg/90">{account}</span>
+              <span className={`shrink-0 font-mono text-[10.5px] ${copied ? "text-ok" : "text-dim group-hover:text-q"}`}>{copied ? "copied" : "copy"}</span>
             </button>
-            {disconnect && (
+            {embedded && (
+              <p className="mt-2.5 text-xs leading-relaxed text-dim">
+                {testnet ? (
+                  <>
+                    Need gas?{" "}
+                    <a href="/faucet" onClick={() => setOpen(false)} className="text-q hover:underline">
+                      Get free test ETH
+                    </a>
+                    .
+                  </>
+                ) : (
+                  <>To fund it, send ETH on Robinhood Chain to this address.</>
+                )}
+              </p>
+            )}
+          </div>
+
+          <div className="mt-4 grid grid-cols-2 gap-px border-t border-line bg-line">
+            <a
+              href={explorerAddress(chain, account)}
+              target="_blank"
+              rel="noreferrer"
+              className="bg-panel px-4 py-3 text-center text-[13px] text-mute transition hover:bg-panel-2 hover:text-fg"
+            >
+              View on explorer ↗
+            </a>
+            {disconnect ? (
               <button
                 onClick={() => {
                   setOpen(false);
                   disconnect();
                 }}
-                className="rounded-md border border-line-2 px-2.5 py-1 hover:text-bad"
+                className="bg-panel px-4 py-3 text-[13px] text-mute transition hover:bg-panel-2 hover:text-bad"
               >
                 Sign out
               </button>
+            ) : (
+              <span className="bg-panel px-4 py-3 text-center text-[13px] text-dim">Disconnect in your wallet</span>
             )}
           </div>
         </div>
       )}
     </div>
+  );
+}
+
+/** Deterministic brand-coloured avatar from an address: a conic gradient between the logo colours. */
+function Avatar({ address, size }: { address: string; size: number }) {
+  const h = parseInt(address.slice(2, 8), 16);
+  const turn = h % 360;
+  const mid = ["#7cf0e2", "#93c6f1", "#a99bff"][h % 3];
+  return (
+    <span
+      aria-hidden
+      className="shrink-0 rounded-full ring-1 ring-white/10"
+      style={{ width: size, height: size, background: `conic-gradient(from ${turn}deg, #7cf0e2, ${mid}, #a99bff, #7cf0e2)` }}
+    />
   );
 }
 

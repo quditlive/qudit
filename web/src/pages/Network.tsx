@@ -393,7 +393,7 @@ export function Network() {
                     {board.map((r) => (
                       <tr key={r.addr}>
                         <td className="py-2 pr-4">
-                          <a href={`/explorer/${r.addr}`} className="hover:text-q" title={r.addr}>
+                          <a href={`/explorer?q=${r.addr}`} className="hover:text-q" title={r.addr}>
                             {nameOf.get(r.addr) ? <span className="font-sans">{nameOf.get(r.addr)}</span> : null} <span className="text-xs text-mute">{short(r.addr)}</span>
                           </a>
                         </td>
@@ -468,7 +468,7 @@ export function Network() {
                 {providers?.map((x) => (
                   <div key={x.address} className="flex flex-wrap items-center gap-2">
                     <Badge tone={x.active ? "q" : "mute"}>{x.active ? "active" : "no free slots"}</Badge>
-                    <a href={`/explorer/${x.address}`} className="hover:text-q" title="Activity in the explorer">
+                    <a href={`/explorer?q=${x.address}`} className="hover:text-q" title="Activity in the explorer">
                       <Mono>{x.address}</Mono>
                     </a>
                     {nameOf.get(x.address.toLowerCase()) && <span className="text-xs text-mute">{nameOf.get(x.address.toLowerCase())}</span>}
