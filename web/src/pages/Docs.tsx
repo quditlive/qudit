@@ -35,7 +35,7 @@ export function Docs() {
           ))}
         </nav>
       </aside>
-      <div className="space-y-14">
+      <div className="min-w-0 space-y-14">
         <PageHead kicker="Docs" title="How Qudit works" />
 
         <Section id="overview" title="Overview">

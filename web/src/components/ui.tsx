@@ -4,7 +4,7 @@ import { explorerTx } from "../lib/chains";
 
 export function Card({ children, className = "", title, right }: { children: ReactNode; className?: string; title?: ReactNode; right?: ReactNode }) {
   return (
-    <section className={`rounded-2xl border border-line bg-panel ${className}`}>
+    <section className={`min-w-0 rounded-2xl border border-line bg-panel ${className}`}>
       {title && (
         <header className="flex items-center justify-between gap-4 border-b border-line px-5 py-3.5">
           <h3 className="text-sm font-medium text-fg">{title}</h3>

@@ -66,9 +66,10 @@ export function Terminal({ title, lines, onReplay }: { title: string; lines?: Li
   return (
     <div ref={box} className="overflow-hidden rounded-xl border border-line-2 bg-[#05060a] shadow-2xl shadow-black/40">
       <div className="flex items-center gap-2 border-b border-line px-4 py-2.5">
-        <span className="h-2.5 w-2.5 rounded-full bg-line-2" />
-        <span className="h-2.5 w-2.5 rounded-full bg-line-2" />
-        <span className="h-2.5 w-2.5 rounded-full bg-line-2" />
+        {/* the three rings of the Qudit logo */}
+        <span className="h-2.5 w-2.5 rounded-full bg-q" />
+        <span className="h-2.5 w-2.5 rounded-full bg-[#93c6f1]" />
+        <span className="h-2.5 w-2.5 rounded-full bg-v" />
         <span className="ml-3 truncate font-mono text-[11px] text-dim">{title}</span>
       </div>
       <div ref={body} className="no-scrollbar h-[22rem] overflow-y-auto px-4 py-3 font-mono text-[12px] leading-[1.7] sm:text-[12.5px]">

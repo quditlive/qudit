@@ -50,6 +50,14 @@ function Logo() {
 function AccountMenu() {
   const { account, label, embedded, disconnect, chain, publicClient } = useWallet();
   const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  // Close on a tap or click anywhere outside the menu.
+  useEffect(() => {
+    if (!open) return;
+    const on = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    document.addEventListener("pointerdown", on);
+    return () => document.removeEventListener("pointerdown", on);
+  }, [open]);
   const [copied, setCopied] = useState(false);
   const [balance, setBalance] = useState<bigint>();
   useEffect(() => {
@@ -58,7 +66,7 @@ function AccountMenu() {
   }, [open, account, publicClient]);
   if (!account) return null;
   return (
-    <div className="relative">
+    <div ref={box} className="relative">
       <button
         onClick={() => setOpen((o) => !o)}
         className="rounded-lg border border-line-2 bg-panel px-2.5 py-1.5 font-mono text-xs text-fg hover:border-q"
@@ -66,7 +74,7 @@ function AccountMenu() {
         {short(account)}
       </button>
       {open && (
-        <div className="absolute right-0 top-10 w-72 rounded-xl border border-line-2 bg-panel p-4 text-xs shadow-xl">
+        <div className="fixed inset-x-3 top-[3.75rem] z-50 rounded-xl border border-line-2 bg-panel p-4 text-xs shadow-2xl shadow-black/60 sm:absolute sm:inset-x-auto sm:right-0 sm:top-10 sm:w-80">
           {label && <div className="truncate text-mute">{label}</div>}
           <div className="mt-1 break-all font-mono text-fg">{account}</div>
           <div className="mt-2 text-mute">
@@ -136,12 +144,13 @@ function Header({ route }: { route: string }) {
           <select
             value={chain.id}
             onChange={(e) => setChain(CHAINS.find((c) => c.id === Number(e.target.value))!)}
-            className="max-w-32 rounded-lg border border-line-2 bg-panel px-2 py-1.5 text-xs text-fg sm:max-w-none"
+            className="rounded-lg border border-line-2 bg-panel px-2 py-1.5 text-xs text-fg"
             aria-label="Network"
+            title={chain.name}
           >
             {CHAINS.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.name}
+                {c.id === 4663 ? "Mainnet" : c.id === 46630 ? "Testnet" : "Devnet"}
               </option>
             ))}
           </select>
