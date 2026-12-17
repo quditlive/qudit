@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useWallet } from "./lib/wallet";
 import { CHAINS } from "./lib/chains";
+import { formatEther } from "viem";
 import { short } from "./lib/format";
 import { Home } from "./pages/Home";
 import { Compute } from "./pages/Compute";
@@ -54,8 +55,63 @@ function Logo() {
   );
 }
 
+function AccountMenu() {
+  const { account, label, embedded, disconnect, chain, publicClient } = useWallet();
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [balance, setBalance] = useState<bigint>();
+  useEffect(() => {
+    if (!open || !account) return;
+    publicClient.getBalance({ address: account }).then(setBalance).catch(() => setBalance(undefined));
+  }, [open, account, publicClient]);
+  if (!account) return null;
+  return (
+    <div className="relative">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        className="rounded-lg border border-line-2 bg-panel px-2.5 py-1.5 font-mono text-xs text-fg hover:border-q"
+      >
+        {short(account)}
+      </button>
+      {open && (
+        <div className="absolute right-0 top-10 w-72 rounded-xl border border-line-2 bg-panel p-4 text-xs shadow-xl">
+          {label && <div className="truncate text-mute">{label}</div>}
+          <div className="mt-1 break-all font-mono text-fg">{account}</div>
+          <div className="mt-2 text-mute">
+            Balance on {chain.name}: <span className="text-fg">{balance === undefined ? "…" : `${formatEther(balance)} ETH`}</span>
+          </div>
+          {embedded && (
+            <p className="mt-2 text-dim">
+              Embedded wallet secured by Privy. To fund it, send ETH on {chain.name} to the address above.
+            </p>
+          )}
+          <div className="mt-3 flex gap-2">
+            <button
+              onClick={() => navigator.clipboard.writeText(account).then(() => setCopied(true))}
+              className="rounded-md border border-line-2 px-2.5 py-1 hover:text-q"
+            >
+              {copied ? "Copied" : "Copy address"}
+            </button>
+            {disconnect && (
+              <button
+                onClick={() => {
+                  setOpen(false);
+                  disconnect();
+                }}
+                className="rounded-md border border-line-2 px-2.5 py-1 hover:text-bad"
+              >
+                Sign out
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Header({ route }: { route: string }) {
-  const { chain, setChain, account, connect, hasWallet } = useWallet();
+  const { chain, setChain, account, connect, disconnect, hasWallet } = useWallet();
   const [err, setErr] = useState("");
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-ink/80 backdrop-blur">
@@ -97,14 +153,14 @@ function Header({ route }: { route: string }) {
             ))}
           </select>
           {account ? (
-            <span className="rounded-lg border border-line-2 bg-panel px-2.5 py-1.5 font-mono text-xs text-fg">{short(account)}</span>
+            <AccountMenu />
           ) : (
             <button
               onClick={() => connect().catch((e) => setErr(e.message))}
               title={err || (hasWallet ? "" : "No browser wallet detected")}
               className="rounded-lg bg-fg px-3 py-1.5 text-xs font-medium text-ink hover:bg-q"
             >
-              Connect wallet
+              {disconnect ? "Sign in" : "Connect wallet"}
             </button>
           )}
         </div>

@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { PrivyProvider, usePrivy, useWallets } from "@privy-io/react-auth";
 import {
   createPublicClient,
   createWalletClient,
@@ -13,11 +14,8 @@ import { CHAINS, rhMainnet, type SupportedChain } from "./chains";
 import { deploymentFor, type Deployment } from "./contracts";
 
 type Eip1193 = { request(args: { method: string; params?: unknown[] }): Promise<any>; on?: Function; removeListener?: Function };
-declare global {
-  interface Window {
-    ethereum?: Eip1193;
-  }
-}
+/** The injected browser wallet, if any (Privy types window.ethereum as any). */
+const injected = (): Eip1193 | undefined => (typeof window === "undefined" ? undefined : (window as any).ethereum);
 
 type WalletState = {
   chain: SupportedChain;
@@ -27,31 +25,111 @@ type WalletState = {
   account?: Address;
   walletChainId?: number;
   hasWallet: boolean;
+  /** Who is signed in: an email, a social handle or the wallet's name. Privy only. */
+  label?: string;
+  /** True when the signed-in wallet is a Privy embedded wallet rather than a browser extension. */
+  embedded?: boolean;
   connect(): Promise<void>;
+  disconnect?(): Promise<void>;
   /** Wallet client on the selected chain; switches/adds the network if needed. */
   getWalletClient(): Promise<WalletClient & { account: { address: Address } }>;
 };
 
 const Ctx = createContext<WalletState | null>(null);
 
-export function WalletProvider({ children }: { children: ReactNode }) {
+/** Public Privy app id (safe to ship to the browser). Without it the site falls back to browser-extension wallets. */
+const PRIVY_APP_ID = import.meta.env.VITE_PRIVY_APP_ID as string | undefined;
+
+function useChainState() {
   const [chain, setChainState] = useState<SupportedChain>(() => {
     const saved = Number(localStorage.getItem("qudit.chain"));
     return CHAINS.find((c) => c.id === saved) ?? rhMainnet;
   });
-  const [account, setAccount] = useState<Address>();
-  const [walletChainId, setWalletChainId] = useState<number>();
-  const hasWallet = typeof window !== "undefined" && !!window.ethereum;
-
   const publicClient = useMemo(() => createPublicClient({ chain, transport: http() }) as PublicClient, [chain]);
-
-  const setChain = (c: SupportedChain) => {
+  const setChain = useCallback((c: SupportedChain) => {
     localStorage.setItem("qudit.chain", String(c.id));
     setChainState(c);
+  }, []);
+  return { chain, setChain, publicClient, deployment: deploymentFor(chain.id) };
+}
+
+export function WalletProvider({ children }: { children: ReactNode }) {
+  if (!PRIVY_APP_ID) return <InjectedWallet>{children}</InjectedWallet>;
+  return (
+    <PrivyProvider
+      appId={PRIVY_APP_ID}
+      config={{
+        loginMethods: ["email", "google", "wallet"],
+        appearance: {
+          theme: "dark",
+          accentColor: "#7cf0e2",
+          landingHeader: "Sign in to Qudit",
+          walletChainType: "ethereum-only",
+        },
+        embeddedWallets: { ethereum: { createOnLogin: "users-without-wallets" } },
+        defaultChain: rhMainnet,
+        supportedChains: [...CHAINS],
+      }}
+    >
+      <PrivyWallet>{children}</PrivyWallet>
+    </PrivyProvider>
+  );
+}
+
+function PrivyWallet({ children }: { children: ReactNode }) {
+  const base = useChainState();
+  const { chain } = base;
+  const { ready, authenticated, user, login, logout } = usePrivy();
+  const { wallets } = useWallets();
+
+  // Prefer the wallet the user signed in with; otherwise the most recently connected one.
+  const wallet = useMemo(() => {
+    if (!authenticated) return undefined;
+    const primary = user?.wallet?.address?.toLowerCase();
+    return wallets.find((w) => w.address.toLowerCase() === primary) ?? wallets[0];
+  }, [authenticated, user, wallets]);
+
+  const label =
+    user?.email?.address ?? user?.google?.email ?? (wallet ? (wallet.walletClientType === "privy" ? "Embedded wallet" : wallet.meta?.name) : undefined);
+
+  const connect = useCallback(async () => {
+    if (!ready) throw new Error("Sign-in is still loading, try again in a moment.");
+    login();
+  }, [ready, login]);
+
+  const getWalletClient = useCallback(async () => {
+    if (!wallet) {
+      if (ready && !authenticated) login();
+      throw new Error("Sign in first, then send again.");
+    }
+    if (wallet.chainId !== `eip155:${chain.id}`) await wallet.switchChain(chain.id);
+    const provider = await wallet.getEthereumProvider();
+    return createWalletClient({ account: wallet.address as Address, chain, transport: custom(provider) }) as any;
+  }, [wallet, chain, ready, authenticated, login]);
+
+  const value: WalletState = {
+    ...base,
+    account: wallet?.address as Address | undefined,
+    walletChainId: wallet ? Number(wallet.chainId.split(":")[1]) : undefined,
+    hasWallet: true,
+    label,
+    embedded: wallet?.walletClientType === "privy",
+    connect,
+    disconnect: logout,
+    getWalletClient,
   };
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+function InjectedWallet({ children }: { children: ReactNode }) {
+  const base = useChainState();
+  const { chain } = base;
+  const [account, setAccount] = useState<Address>();
+  const [walletChainId, setWalletChainId] = useState<number>();
+  const hasWallet = !!injected();
 
   useEffect(() => {
-    const eth = window.ethereum;
+    const eth = injected();
     if (!eth) return;
     eth.request({ method: "eth_accounts" }).then((a: string[]) => setAccount(a[0] as Address | undefined)).catch(() => {});
     eth.request({ method: "eth_chainId" }).then((id: string) => setWalletChainId(Number(id))).catch(() => {});
@@ -66,13 +144,14 @@ export function WalletProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const connect = useCallback(async () => {
-    if (!window.ethereum) throw new Error("No browser wallet found. Install MetaMask, Rabby or similar.");
-    const a: string[] = await window.ethereum.request({ method: "eth_requestAccounts" });
+    const eth = injected();
+    if (!eth) throw new Error("No browser wallet found. Install MetaMask, Rabby or similar.");
+    const a: string[] = await eth.request({ method: "eth_requestAccounts" });
     setAccount(a[0] as Address);
   }, []);
 
   const getWalletClient = useCallback(async () => {
-    const eth = window.ethereum;
+    const eth = injected();
     if (!eth) throw new Error("No browser wallet found.");
     let addr = account;
     if (!addr) {
@@ -103,17 +182,7 @@ export function WalletProvider({ children }: { children: ReactNode }) {
     return createWalletClient({ account: addr, chain, transport: custom(eth) }) as any;
   }, [account, chain]);
 
-  const value: WalletState = {
-    chain,
-    setChain,
-    publicClient,
-    deployment: deploymentFor(chain.id),
-    account,
-    walletChainId,
-    hasWallet,
-    connect,
-    getWalletClient,
-  };
+  const value: WalletState = { ...base, account, walletChainId, hasWallet, connect, getWalletClient };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

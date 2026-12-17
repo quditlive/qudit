@@ -16,6 +16,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@privy-io/react-auth": "^3.53.1",
+    "@stripe/stripe-js": "^10.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "viem": "^2.58.13"
