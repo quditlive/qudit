@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { erc20Abi, getAbiItem, parseAbi, sha256, toHex, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { Badge, Button, Card, Field, Input, Mono, NotDeployed, PageHead, TxNote, type TxState } from "../components/ui";
-import { Picker } from "../components/Picker";
+import { Picker, tokenOption } from "../components/Picker";
 import { ABI, SWAP_KIND } from "../lib/contracts";
 import { KNOWN_TOKENS } from "../lib/chains";
 import { useWallet } from "../lib/wallet";
@@ -223,7 +223,7 @@ function AssetPicker({ label, f, set, meta }: { label: string; f: AssetForm; set
             value={f.preset || (known.length ? "" : "custom")}
             onChange={(v) => set({ ...f, preset: v })}
             options={[
-              ...known.map((t) => ({ value: t.address, label: t.symbol, sub: t.address })),
+              ...known.map(tokenOption),
               { value: "custom", label: "Custom address", sub: "any ERC-20 on this chain" },
             ]}
             className="w-full"

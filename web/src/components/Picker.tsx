@@ -9,6 +9,8 @@ export type PickerOption = {
   /** Small leading mark: a colour dot or an icon. */
   icon?: ReactNode;
   disabled?: boolean;
+  /** Text the search box matches (defaults to the value). */
+  search?: string;
 };
 
 type Props = {
@@ -24,6 +26,8 @@ type Props = {
 };
 
 const PHONE = 640;
+/** Lists longer than this get a search box. */
+const SEARCH_FROM = 12;
 
 /**
  * Replacement for the native <select>: a panel under the button on desktop, a bottom sheet on phones.
@@ -36,8 +40,12 @@ export function Picker({ value, onChange, options, title, placeholder = "Choose‚
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number; width: number; maxH: number }>();
   const [phone, setPhone] = useState(false);
   const [active, setActive] = useState(-1);
+  const [q, setQ] = useState("");
   const id = useId();
   const cur = options.find((o) => o.value === value);
+  const searchable = options.length > SEARCH_FROM;
+  const needle = q.trim().toLowerCase();
+  const shown = needle ? options.filter((o) => (o.search ?? o.value).toLowerCase().includes(needle)) : options;
 
   const place = () => {
     const b = btn.current?.getBoundingClientRect();
@@ -47,7 +55,7 @@ export function Picker({ value, onChange, options, title, placeholder = "Choose‚
     if (isPhone) return;
     const below = window.innerHeight - b.bottom - 12;
     const above = b.top - 12;
-    const width = Math.max(b.width, 200);
+    const width = Math.max(b.width, searchable ? 300 : 200);
     const left = Math.min(b.left, window.innerWidth - width - 8);
     if (below >= Math.min(280, above)) setPos({ left, top: b.bottom + 6, width, maxH: Math.min(320, below) });
     else setPos({ left, bottom: window.innerHeight - b.top + 6, width, maxH: Math.min(320, above) });
@@ -56,6 +64,7 @@ export function Picker({ value, onChange, options, title, placeholder = "Choose‚
   useLayoutEffect(() => {
     if (!open) return;
     place();
+    setQ("");
     setActive(Math.max(0, options.findIndex((o) => o.value === value)));
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -109,21 +118,22 @@ export function Picker({ value, onChange, options, title, placeholder = "Choose‚
     }
     const step = (d: number) => {
       let i = active;
-      for (let n = 0; n < options.length; n++) {
-        i = (i + d + options.length) % options.length;
-        if (!options[i].disabled) break;
+      if (!shown.length) return;
+      for (let n = 0; n < shown.length; n++) {
+        i = (i + d + shown.length) % shown.length;
+        if (!shown[i].disabled) break;
       }
       setActive(i);
     };
     if (e.key === "ArrowDown") (e.preventDefault(), step(1));
     else if (e.key === "ArrowUp") (e.preventDefault(), step(-1));
-    else if (e.key === "Enter" || e.key === " ") (e.preventDefault(), options[active] && choose(options[active]));
+    else if (e.key === "Enter" || (e.key === " " && !searchable)) (e.preventDefault(), shown[active] && choose(shown[active]));
     else if (e.key === "Escape" || e.key === "Tab") setOpen(false);
   };
 
   const pad = size === "sm" ? "px-2.5 py-1.5 text-xs" : "px-3 py-2 text-sm";
   const items = (big: boolean) =>
-    options.map((o, i) => {
+    shown.map((o, i) => {
       const sel = o.value === value;
       return (
         <div
@@ -149,6 +159,21 @@ export function Picker({ value, onChange, options, title, placeholder = "Choose‚
         </div>
       );
     });
+
+  const searchBox = (big: boolean) =>
+    searchable && (
+      <div className={`sticky top-0 z-10 bg-panel ${big ? "px-1 pb-2" : "p-1 pb-1.5"}`}>
+        <input
+          autoFocus={!big}
+          value={q}
+          onChange={(e) => (setQ(e.target.value), setActive(0))}
+          onKeyDown={onKey}
+          placeholder={`Search ${options.length} ${(title ?? "options").toLowerCase()}s‚Ä¶`}
+          className={`w-full rounded-lg border border-line-2 bg-ink px-3 font-mono text-fg placeholder:text-dim focus:border-q/60 ${big ? "py-2.5 text-sm" : "py-2 text-xs"}`}
+        />
+      </div>
+    );
+  const empty = shown.length === 0 && <div className="px-3 py-6 text-center text-sm text-dim">Nothing matches ‚Äú{q}‚Äù.</div>;
 
   return (
     <>
@@ -185,7 +210,9 @@ export function Picker({ value, onChange, options, title, placeholder = "Choose‚
               >
                 <div className="mx-auto mb-2 mt-1 h-1 w-10 rounded-full bg-line-2" />
                 {title && <div className="px-3 pb-2 pt-1 font-mono text-[10.5px] uppercase tracking-[0.16em] text-dim">{title}</div>}
+                {searchBox(true)}
                 {items(true)}
+                {empty}
               </div>
             </div>
           ) : (
@@ -198,7 +225,9 @@ export function Picker({ value, onChange, options, title, placeholder = "Choose‚
                 style={{ left: pos.left, top: pos.top, bottom: pos.bottom, minWidth: pos.width, maxHeight: pos.maxH }}
                 className="pop-in no-scrollbar fixed z-[100] overflow-y-auto rounded-xl border border-line-2 bg-panel p-1.5 shadow-2xl shadow-black/60"
               >
+                {searchBox(false)}
                 {items(false)}
+                {empty}
               </div>
             )
           ),
@@ -210,3 +239,20 @@ export function Picker({ value, onChange, options, title, placeholder = "Choose‚
 
 /** Colour dot for a network or asset option. */
 export const Dot = ({ className }: { className: string }) => <span className={`h-2 w-2 rounded-full ${className}`} />;
+
+/** Picker option for a known ERC-20: symbol, company name and short address, searchable by all three. */
+export function tokenOption(t: { symbol: string; address: string; name?: string; stock?: boolean }): PickerOption {
+  return {
+    value: t.address,
+    label: t.symbol,
+    sub: `${t.name ? `${t.name} ¬∑ ` : ""}${t.address.slice(0, 6)}‚Ä¶${t.address.slice(-4)}`,
+    search: `${t.symbol} ${t.name ?? ""} ${t.address}`,
+    icon: (
+      <span
+        className={`flex h-6 w-6 items-center justify-center rounded-md font-mono text-[9px] font-medium ${t.stock ? "bg-v/15 text-v" : "bg-q/15 text-q"}`}
+      >
+        {t.symbol.slice(0, 4)}
+      </span>
+    ),
+  };
+}

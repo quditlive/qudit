@@ -905,11 +905,14 @@ function VaultView({ vault, session, commit, onLock }: { vault: Address; session
     const known = KNOWN_TOKENS[chain.id] ?? [];
     const metas = await Promise.all(customTokens.map((t) => tokenMeta(publicClient, chain.id, t).catch(() => ({ address: t, symbol: "?", decimals: 18 }))));
     const list = [...known.map((t) => ({ ...t, custom: false })), ...metas.map((m) => ({ address: m.address, symbol: m.symbol, decimals: m.decimals, custom: true }))];
-    const [ethBal, ...bals] = await Promise.all([
+    // One multicall for every token balance (there are 200+ known stock tokens on mainnet).
+    const [ethBal, res] = await Promise.all([
       publicClient.getBalance({ address: vault }),
-      ...list.map((t) => publicClient.readContract({ address: t.address, abi: erc20Abi, functionName: "balanceOf", args: [vault] }).catch(() => 0n)),
+      publicClient.multicall({ allowFailure: true, contracts: list.map((t) => ({ address: t.address, abi: erc20Abi, functionName: "balanceOf", args: [vault] }) as const) }),
     ]);
-    setAssets([{ symbol: "ETH", decimals: 18, balance: ethBal }, ...list.map((t, i) => ({ ...t, balance: bals[i] as bigint }))]);
+    const withBal = list.map((t, i) => ({ ...t, balance: res[i].status === "success" ? (res[i].result as bigint) : 0n }));
+    // Stock tokens only appear once the vault holds some; USDG, WETH and custom tokens always show.
+    setAssets([{ symbol: "ETH", decimals: 18, balance: ethBal }, ...withBal.filter((t) => t.custom || !("stock" in t && t.stock) || t.balance > 0n)]);
     return s;
   }, [readOnchain, publicClient, chain.id, vault, customTokens]);
 
