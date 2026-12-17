@@ -617,7 +617,7 @@ function QuantumArt({ available }: { available?: bigint }) {
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {list.map((t) => (
-              <a key={String(t.id)} href={`#/explorer/token:${t.id}`} className="group rounded-2xl border border-line bg-panel p-2 transition hover:border-line-2">
+              <a key={String(t.id)} href={`/explorer/token:${t.id}`} className="group rounded-2xl border border-line bg-panel p-2 transition hover:border-line-2">
                 {t.image ? (
                   <img src={t.image} alt={t.name ?? `#${t.id}`} className="aspect-square w-full rounded-xl" loading="lazy" />
                 ) : (

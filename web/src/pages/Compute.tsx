@@ -5,6 +5,7 @@ import { Button, Card, Field, Input, NotDeployed, PageHead, TextArea, TxNote } f
 import { Histogram } from "../components/Histogram";
 import { ABI } from "../lib/contracts";
 import { useWallet } from "../lib/wallet";
+import { navigate, usePath } from "../lib/router";
 import { JobList, encodeSpec, useJobs, useSend, type QasmSpec } from "./compute/jobs";
 import { Optimize } from "./compute/Optimize";
 import { Programs } from "./compute/Programs";
@@ -21,14 +22,8 @@ const TABS = [
 type Tab = (typeof TABS)[number][0];
 
 function useTab(): [Tab, (t: Tab) => void] {
-  const get = () => (window.location.hash.split("/")[2] as Tab) || "playground";
-  const [t, setT] = useState<Tab>(get);
-  useEffect(() => {
-    const on = () => setT(get());
-    window.addEventListener("hashchange", on);
-    return () => window.removeEventListener("hashchange", on);
-  }, []);
-  return [t, (x) => (window.location.hash = `#/compute/${x}`)];
+  const t = (usePath()[1] as Tab) || "playground";
+  return [TABS.some(([k]) => k === t) ? t : "playground", (x) => navigate(`/compute/${x}`, { replace: true })];
 }
 
 export function Compute() {

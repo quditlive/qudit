@@ -1,180 +1,601 @@
-import { Waves } from "../components/Waves";
-import { BellDemo } from "../components/BellDemo";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { formatEther, type Address, type Hex } from "viem";
+import { QuditField } from "../components/landing/QuditField";
+import { Terminal } from "../components/landing/Terminal";
+import { IsoStack } from "../components/landing/IsoStack";
 import { HeroLive } from "../components/HeroLive";
-import { ReadError } from "../components/Live";
 import { Code } from "../components/ui";
-import { useStats } from "../lib/useStats";
-import { useWallet } from "../lib/wallet";
-import { eth } from "../lib/format";
+import { ABI, deploymentFor } from "../lib/contracts";
+import { rhMainnet, rhTestnet, type SupportedChain } from "../lib/chains";
+import { buildScript, type Feature, type Line } from "../lib/landing";
+import { clientFor, useWallet } from "../lib/wallet";
+import { errMsg } from "../lib/format";
+import { REPO_URL } from "../App";
 
-const MODULES = [
-  {
-    href: "#/compute",
-    kicker: "01 · Compute",
-    title: "A quantum cloud, paid on chain",
-    body: "Circuits and QUBO optimisation run on IBM quantum hardware through our own transpiler. Rewards sit in escrow, bonded solvers return measured counts with the IBM job id, and developers earn royalties on published programs.",
-    points: ["Playground, templates, live backend catalog", "QAOA portfolio picks from Chainlink stock prices", "Program registry with on-chain royalties"],
-  },
-  {
-    href: "#/random",
-    kicker: "02 · Randomness",
-    title: "Quantum randomness for any contract",
-    body: "Robinhood Chain has no VRF. Each request combines committed quantum entropy from several independent providers with a drand (League of Entropy) beacon round whose BLS signature is checked on chain. Every IBM batch publishes its raw samples on chain, so anyone can recompute its XEB score and the committed values.",
-    points: ["One call: requestRandomness()", "Quantum entropy + drand, verified on chain", "XEB samples public, anyone can re-check"],
-  },
-  {
-    href: "#/vault",
-    kicker: "03 · Vault",
-    title: "Custody a quantum computer can't open",
-    body: "A smart account controlled only by hash-based signatures generated in your browser: WOTS+ for daily use, M-of-N for teams, and an SLH-DSA (FIPS 205) break-glass key behind a timelock.",
-    points: ["~150k gas per execution", "Post-quantum multisig and recovery", "Holds stock tokens, USDG, ETH, NFTs"],
-  },
-  {
-    href: "#/swap",
-    kicker: "04 · Swap",
-    title: "Settlement without a bridge",
-    body: "Hash-time-locked swaps across chains with a sha256 lock, and an on-chain offer book for stock tokens, USDG, ETH and NFTs. Drive either side from a quantum vault.",
-    points: ["Cross-chain atomic swaps", "Partial fills for fungible pairs", "ERC-20, ERC-721, ERC-1155"],
-  },
-  {
-    href: "#/streams",
-    kicker: "05 · Streams",
-    title: "Pay by the second",
-    body: "Stream ETH or any ERC-20 with an optional cliff. Recipients withdraw what has accrued; either side can cancel and the split is exact.",
-    points: ["Salaries, grants, solver retainers", "Escrowed up front", "Works from a quantum vault"],
-  },
-  {
-    href: "#/network",
-    kicker: "06 · Network",
-    title: "Staked nodes, public activity",
-    body: "Operators stake into a registry and publish which quantum backends they reach, with live queue and calibration in every heartbeat. A Qudit explorer and a testnet faucet sit alongside.",
-    points: ["Node registry and leaderboard", "Protocol explorer", "Testnet faucet"],
-  },
-];
+// ------------------------------------------------------------------ helpers
 
-export function Home() {
-  const s = useStats();
-  const { deployment, chain } = useWallet();
+function Reveal({ children, className = "", delay = 0 }: { children: ReactNode; className?: string; delay?: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const io = new IntersectionObserver(
+      ([e]) => {
+        if (e.isIntersecting) {
+          el.classList.add("in");
+          io.disconnect();
+        }
+      },
+      { threshold: 0.12 },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
   return (
-    <div>
-      <section className="relative overflow-hidden border-b border-line">
-        <div className="grid-bg absolute inset-0" />
-        <Waves className="absolute inset-0 h-full w-full opacity-70" />
-        <div className="relative mx-auto grid max-w-6xl items-center gap-12 px-5 pb-20 pt-20 md:pt-28 lg:grid-cols-[1.35fr_1fr]">
-          <div>
-            <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-line-2 bg-ink/70 px-3 py-1 font-mono text-xs text-mute">
-              <span className="h-1.5 w-1.5 rounded-full bg-q" /> Built on Robinhood Chain
-            </div>
-            <h1 className="max-w-3xl text-5xl font-semibold leading-[1.05] tracking-tight md:text-7xl lg:text-6xl xl:text-7xl">
-              The <span className="grad-text">quantum layer</span> for Robinhood Chain.
-            </h1>
-            <p className="mt-6 max-w-xl text-lg leading-relaxed text-mute">
-              Run circuits and optimisation on quantum hardware, pull publicly checkable quantum randomness into any contract, and hold, swap and stream your
-              stock tokens under post-quantum keys. One protocol, settled on chain.
-            </p>
-            <div className="mt-9 flex flex-wrap gap-3">
-              <a href="#/compute" className="rounded-lg bg-q px-5 py-2.5 text-sm font-medium text-ink hover:brightness-110">
-                Run a circuit
-              </a>
-              <a href="#/vault" className="rounded-lg border border-line-2 bg-ink/60 px-5 py-2.5 text-sm font-medium text-fg hover:border-mute">
-                Open a quantum vault
-              </a>
-            </div>
-          </div>
-          <HeroLive />
-        </div>
-      </section>
+    <div ref={ref} className={`reveal ${className}`} style={{ transitionDelay: `${delay}ms` }}>
+      {children}
+    </div>
+  );
+}
 
-      <section className="border-b border-line bg-panel/40">
-        <div className="mx-auto grid max-w-6xl grid-cols-2 px-5 md:grid-cols-3 lg:grid-cols-6">
-          {[
-            ["Randomness requests", s.requests?.toString()],
-            ["Entropy slots ready", s.available?.toString()],
-            ["Entropy providers", s.activeProviders?.toString(), "with free committed slots"],
-            ["Max sources / request", s.maxSources?.toString(), "quantum, plus one drand round"],
-            ["Quantum jobs", s.jobs?.toString()],
-            ["Randomness fee", s.fee !== undefined ? `${eth(s.fee)} ETH` : undefined],
-          ].map(([k, v, sub]) => (
-            <div key={k} className="px-3 py-5 md:px-4">
-              <div className="text-xs uppercase tracking-wider text-dim">{k}</div>
-              <div className={`mt-1 font-mono text-2xl ${s.error ? "text-mute" : "text-fg"}`}>
-                {v ?? (s.loading && !s.error ? <span className="inline-block h-6 w-16 animate-pulse rounded bg-line-2 align-middle" /> : "—")}
-              </div>
-              {sub && <div className="mt-0.5 text-[11px] text-dim">{sub}</div>}
-            </div>
-          ))}
-        </div>
-        <div className="mx-auto max-w-6xl px-5 pb-3 text-xs text-dim">
-          {!deployment ? (
-            `Not deployed on ${chain.name} yet. Counters show once contracts are live.`
-          ) : s.error ? (
-            <ReadError error={s.error} onRetry={s.retry} stale={s.updatedAt !== undefined} />
-          ) : s.updatedAt ? (
-            `Live from ${chain.name}, read at ${new Date(s.updatedAt).toLocaleTimeString()}.`
-          ) : (
-            `Reading ${chain.name}…`
-          )}
-        </div>
-      </section>
+function Kicker({ children, light }: { children: ReactNode; light?: boolean }) {
+  return (
+    <div className={`flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.18em] ${light ? "text-v-deep" : "text-q"}`}>
+      <span className={`h-2 w-2 ${light ? "bg-v-deep" : "bg-q"}`} />
+      {children}
+    </div>
+  );
+}
 
-      <section className="mx-auto max-w-6xl px-5 pt-16">
-        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <div className="font-mono text-xs uppercase tracking-[0.2em] text-q">Quantum circuits in your browser</div>
-            <h2 className="mt-2 text-2xl font-semibold tracking-tight">Entangle two qubits, right here.</h2>
-          </div>
-          <a href="#/compute" className="text-sm text-q hover:underline">
-            Open the full playground →
+const fmt = (n?: bigint) => (n === undefined ? undefined : Number(n).toLocaleString("en-US"));
+
+/** Live counters for one network, read from its own RPC whatever network the header selects. */
+function useNetCounters(chain: SupportedChain) {
+  const [v, setV] = useState<{ requests?: bigint; jobs?: bigint; slots?: bigint; err?: string }>({});
+  useEffect(() => {
+    const d = deploymentFor(chain.id);
+    if (!d) return;
+    const c = clientFor(chain);
+    let stop = false;
+    const load = () =>
+      Promise.all([
+        c.readContract({ address: d.QuantumRandomOracle, abi: ABI.oracle, functionName: "requestCount" }),
+        c.readContract({ address: d.QuantumComputeMarket, abi: ABI.market, functionName: "jobCount" }),
+        c.readContract({ address: d.QuantumRandomOracle, abi: ABI.oracle, functionName: "availableSlots" }),
+      ]).then(
+        ([requests, jobs, slots]) => !stop && setV({ requests: requests as bigint, jobs: jobs as bigint, slots: slots as bigint }),
+        (e) => !stop && setV((o) => ({ ...o, err: errMsg(e) })),
+      );
+    load();
+    const t = setInterval(load, 30000);
+    return () => {
+      stop = true;
+      clearInterval(t);
+    };
+  }, [chain]);
+  return v;
+}
+
+function Num({ v, err, className = "" }: { v?: string; err?: string; className?: string }) {
+  if (v !== undefined) return <span className={className}>{v}</span>;
+  if (err)
+    return (
+      <span className={`${className} opacity-50`} title={`Could not read the chain: ${err}`}>
+        —
+      </span>
+    );
+  return <span className={`inline-block h-[0.8em] w-[1.6em] animate-pulse rounded bg-current align-baseline opacity-20 ${className}`} />;
+}
+
+// ------------------------------------------------------------------ hero
+
+function Hero() {
+  return (
+    <section className="relative overflow-hidden bg-ink">
+      <QuditField className="absolute inset-0 h-full w-full" />
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-ink to-transparent" />
+      <div className="relative mx-auto flex min-h-[min(80vh,820px)] max-w-5xl flex-col items-center justify-center px-5 pb-28 pt-24 text-center">
+        <a
+          href="/random"
+          className="mb-8 inline-flex items-center gap-2 rounded-full border border-line-2 bg-ink/70 px-3.5 py-1.5 font-mono text-[11px] text-mute backdrop-blur hover:text-fg"
+        >
+          <span className="h-1.5 w-1.5 rounded-full bg-q" /> Live on Robinhood Chain mainnet <span className="text-q">→</span>
+        </a>
+        <h1 className="text-[13vw] font-medium leading-[0.98] tracking-[-0.035em] sm:text-7xl md:text-8xl">
+          The quantum layer
+          <br />
+          <span className="text-mute">for Robinhood Chain.</span>
+        </h1>
+        <p className="mt-8 max-w-xl text-lg leading-relaxed text-mute">
+          Quantum hardware, quantum randomness and quantum-safe custody,
+          <br className="hidden sm:block" /> settled by contracts anyone can read.
+        </p>
+        <div className="mt-10 flex flex-wrap justify-center gap-3">
+          <a href="/compute" className="rounded-lg bg-q px-5 py-2.5 text-sm font-medium text-ink hover:brightness-110">
+            Open the app
+          </a>
+          <a href="/#live" className="rounded-lg border border-line-2 bg-ink/60 px-5 py-2.5 text-sm font-medium text-fg backdrop-blur hover:border-mute">
+            Watch it run
           </a>
         </div>
-        <BellDemo />
-      </section>
+      </div>
+    </section>
+  );
+}
 
-      <section className="mx-auto max-w-6xl px-5 pt-20">
-        <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-          {MODULES.map((m) => (
-            <a key={m.href} href={m.href} className="group flex flex-col rounded-2xl border border-line bg-panel p-6 transition hover:border-q/40">
-              <div className="font-mono text-xs text-q">{m.kicker}</div>
-              <h2 className="mt-3 text-xl font-semibold tracking-tight">{m.title}</h2>
-              <p className="mt-3 text-sm leading-relaxed text-mute">
-                {s.maxSources !== undefined ? m.body.replace("from several independent", `from up to ${s.maxSources} independent`) : m.body}
-              </p>
-              <ul className="mt-5 space-y-1.5 text-sm text-fg/90">
-                {m.points.map((p) => (
-                  <li key={p} className="flex gap-2">
-                    <span className="text-v">›</span>
-                    {p}
-                  </li>
-                ))}
-              </ul>
-              <span className="mt-auto pt-6 text-sm text-q opacity-80 group-hover:opacity-100">Open →</span>
+// ------------------------------------------------------------------ two networks, split cards
+
+function NetCards() {
+  const main = useNetCounters(rhMainnet);
+  const test = useNetCounters(rhTestnet);
+  const { setChain } = useWallet();
+  return (
+    <section className="grid md:grid-cols-2">
+      <div className="bg-v-deep px-6 py-12 text-white sm:px-10 lg:px-16">
+        <div className="mx-auto flex max-w-xl flex-wrap items-start justify-between gap-8">
+          <div className="max-w-56">
+            <div className="text-3xl font-medium tracking-tight">Mainnet</div>
+            <p className="mt-2 text-[15px] leading-snug text-white/80">Real ETH, real stock tokens. For apps and holdings that matter.</p>
+            <a href="/random" onClick={() => setChain(rhMainnet)} className="mt-8 inline-flex items-center gap-2 text-[15px] font-medium transition-all hover:gap-3">
+              Use mainnet <span>→</span>
             </a>
-          ))}
-        </div>
-      </section>
-
-      <section className="mx-auto max-w-6xl px-5 pt-24">
-        <div className="grid gap-10 md:grid-cols-[1fr_1.1fr]">
-          <div>
-            <div className="font-mono text-xs uppercase tracking-[0.2em] text-q">Why Robinhood Chain</div>
-            <h2 className="mt-3 text-3xl font-semibold tracking-tight">Real assets on chain need security that lasts.</h2>
-            <div className="mt-6 space-y-5 text-[15px] leading-relaxed text-mute">
-              <p>
-                <span className="text-fg">Stock tokens are long-term holdings.</span> Every ECDSA wallet holding them is a future target for a large
-                quantum computer. Hash-based keys don't have that weakness.
-              </p>
-              <p>
-                <span className="text-fg">There is no VRF here.</span> Games, raffles and fair launches on Robinhood Chain have no verifiable
-                randomness source today. Qudit provides one, and its entropy comes from quantum measurement.
-              </p>
-              <p>
-                <span className="text-fg">L2 gas makes it practical.</span> A post-quantum signature is kilobytes, not 65 bytes. On an L2 that
-                costs cents, which is why this is built here and not on L1.
-              </p>
-            </div>
           </div>
           <div>
-            <div className="mb-3 text-sm text-mute">Add quantum randomness to your contract:</div>
+            <div className="text-7xl font-light tracking-tight lg:text-8xl">
+              <Num v={fmt(main.requests)} err={main.err} />
+            </div>
+            <p className="mt-1 max-w-48 text-[13px] leading-snug text-white/75">
+              randomness requests served and {fmt(main.jobs) ?? "…"} quantum jobs posted, read live from mainnet
+            </p>
+          </div>
+        </div>
+      </div>
+      <div className="bg-paper px-6 py-12 text-graphite sm:px-10 lg:px-16">
+        <div className="mx-auto flex max-w-xl flex-wrap items-start justify-between gap-8">
+          <div className="max-w-56">
+            <div className="text-3xl font-medium tracking-tight">Testnet</div>
+            <p className="mt-2 text-[15px] leading-snug text-slate">Free test ETH, same contracts, same quantum hardware. Try everything first.</p>
+            <a href="/faucet" onClick={() => setChain(rhTestnet)} className="mt-8 inline-flex items-center gap-2 text-[15px] font-medium transition-all hover:gap-3">
+              Get test ETH <span>→</span>
+            </a>
+          </div>
+          <div>
+            <div className="text-7xl font-light tracking-tight lg:text-8xl">
+              <Num v={fmt(test.slots)} err={test.err} />
+            </div>
+            <p className="mt-1 max-w-48 text-[13px] leading-snug text-slate">
+              quantum random values committed and waiting, {fmt(test.jobs) ?? "…"} jobs posted on testnet
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+const TICKER = [
+  "IBM Heron QPUs",
+  "drand evmnet · BLS checked on chain",
+  "XEB samples on chain",
+  "WOTS+ one-time keys",
+  "SLH-DSA · FIPS 205",
+  "QAOA on Chainlink stock prices",
+  "sha256 hash-time locks",
+  "ERC-20 · ERC-721 · ERC-1155",
+  "per-second streams",
+  "bonded, slashable providers",
+  "verified on Sourcify",
+  "MIT licensed",
+];
+
+function Ticker() {
+  const row = [...TICKER, ...TICKER];
+  return (
+    <div className="overflow-hidden border-y border-line bg-ink py-4">
+      <div className="marquee flex w-max gap-10 whitespace-nowrap font-mono text-xs uppercase tracking-[0.16em] text-mute">
+        {row.map((t, i) => (
+          <span key={i} className="flex items-center gap-10" aria-hidden={i >= TICKER.length}>
+            {t} <span className="text-v">◆</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ the gap (light)
+
+function Problem() {
+  return (
+    <section className="bg-paper text-graphite">
+      <div className="mx-auto grid max-w-6xl items-center gap-14 px-5 py-24 md:py-32 lg:grid-cols-[1fr_1.1fr]">
+        <Reveal className="order-2 rounded-2xl bg-ink lg:order-1">
+          <HeroLive />
+        </Reveal>
+        <Reveal className="order-1 lg:order-2">
+          <Kicker light>The gap</Kicker>
+          <h2 className="mt-5 text-5xl font-medium leading-[1.02] tracking-[-0.03em] md:text-6xl">Robinhood Chain has no randomness of its own.</h2>
+          <p className="mt-6 max-w-lg text-lg leading-relaxed text-slate">
+            On Robinhood Chain <code className="rounded bg-paper-2 px-1.5 py-0.5 font-mono text-[0.85em]">block.prevrandao</code> returns a constant, and
+            its docs tell builders to use a dedicated oracle. <span className="text-graphite">Qudit is that oracle</span>, and its entropy is measured on
+            quantum hardware.
+          </p>
+          <div className="mt-10 flex items-end gap-4">
+            <span className="text-8xl font-light leading-none tracking-tight">256</span>
+            <span className="pb-2 font-mono text-[11px] uppercase tracking-[0.16em] text-slate">
+              bits per request, mixed from
+              <br />
+              quantum providers and drand
+            </span>
+          </div>
+          <p className="mt-6 text-[15px] text-slate">
+            <span className="lg:hidden">Below</span>
+            <span className="hidden lg:inline">Left</span>: the latest value on the network you have selected, straight from the oracle contract.{" "}
+            <a href="/random" className="text-v-deep underline decoration-dotted underline-offset-4">
+              Verify it yourself
+            </a>
+            .
+          </p>
+        </Reveal>
+      </div>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ live terminals
+
+const FEATURES: { k: Feature; name: string; line: string; href: string }[] = [
+  { k: "random", name: "Randomness", line: "Quantum entropy plus a drand round, checked on chain", href: "/random" },
+  { k: "compute", name: "Compute", line: "Circuits on IBM quantum hardware, paid from escrow", href: "/compute" },
+  { k: "vault", name: "Vault", line: "Smart accounts under hash-based, post-quantum keys", href: "/vault" },
+  { k: "swap", name: "Swap", line: "Offer book and cross-chain hash-time locks", href: "/swap" },
+  { k: "streams", name: "Streams", line: "ETH or tokens paid by the second", href: "/streams" },
+  { k: "network", name: "Network", line: "Staked nodes, heartbeats, entropy providers", href: "/network" },
+];
+
+function LiveModules() {
+  const { publicClient, deployment, chain } = useWallet();
+  const [f, setF] = useState<Feature>("random");
+  const [lines, setLines] = useState<Line[]>();
+  const [nonce, setNonce] = useState(0);
+  const auto = useRef(true);
+
+  useEffect(() => {
+    let stop = false;
+    setLines(undefined);
+    buildScript(f, publicClient, deployment, chain).then(
+      (l) => !stop && setLines(l),
+      (e) => !stop && setLines([{ k: "err", t: `error: ${errMsg(e)}` }]),
+    );
+    return () => {
+      stop = true;
+    };
+  }, [f, publicClient, deployment, chain, nonce]);
+
+  // When a session ends, move on to the next module (until the visitor picks one); otherwise replay with a fresh read.
+  const onReplay = useCallback(() => {
+    if (auto.current) setF((x) => FEATURES[(FEATURES.findIndex((y) => y.k === x) + 1) % FEATURES.length].k);
+    else setNonce((n) => n + 1);
+  }, []);
+
+  const cur = FEATURES.find((x) => x.k === f)!;
+  return (
+    <section id="live" className="scroll-mt-28 bg-ink">
+      <div className="mx-auto max-w-6xl px-5 py-24 md:py-32">
+        <Reveal>
+          <Kicker>Running now</Kicker>
+          <h2 className="mt-5 max-w-3xl text-5xl font-medium leading-[1.02] tracking-[-0.03em] md:text-6xl">
+            Every module, live. <span className="text-mute">Nothing staged.</span>
+          </h2>
+          <p className="mt-6 max-w-2xl text-lg leading-relaxed text-mute">
+            Each session below is read from {chain.name} the moment it plays. The commands are real Foundry <code className="font-mono text-fg">cast</code>{" "}
+            calls against the public RPC: paste one into your terminal and you get the same answer.
+          </p>
+        </Reveal>
+        <div className="mt-12 grid gap-6 lg:grid-cols-[0.8fr_1.4fr]">
+          <div className="no-scrollbar fade-x flex gap-2 overflow-x-auto lg:flex-col lg:gap-0 lg:overflow-visible lg:[mask-image:none]">
+            {FEATURES.map((x, i) => (
+              <button
+                key={x.k}
+                onClick={() => {
+                  auto.current = false;
+                  setF(x.k);
+                }}
+                className={`group shrink-0 rounded-lg px-3 py-2 text-left transition lg:rounded-none lg:border-t lg:border-line lg:px-0 lg:py-4 ${
+                  f === x.k ? "bg-panel-2 lg:bg-transparent" : ""
+                }`}
+              >
+                <div className="flex items-baseline gap-3">
+                  <span className={`font-mono text-[11px] ${f === x.k ? "text-q" : "text-dim"}`}>0{i + 1}</span>
+                  <span className={`text-lg font-medium tracking-tight lg:text-xl ${f === x.k ? "text-fg" : "text-mute group-hover:text-fg"}`}>{x.name}</span>
+                </div>
+                <div className={`mt-1 hidden pl-7 text-sm lg:block ${f === x.k ? "text-mute" : "text-dim"}`}>{x.line}</div>
+              </button>
+            ))}
+          </div>
+          <div className="min-w-0">
+            <Terminal title={`qudit · ${cur.name.toLowerCase()} · ${chain.name}`} lines={lines} onReplay={onReplay} />
+            <div className="mt-3 flex flex-wrap justify-between gap-2 font-mono text-[11px] text-dim">
+              <span>Switch network at the top right to replay on the other chain.</span>
+              <a href={cur.href} className="text-q hover:underline">
+                Open {cur.name} →
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ why robinhood chain (light)
+
+/** The mainnet SLH-DSA recovery from the end-to-end run (README, on-chain record). Read live: gas used and fee paid. */
+const PQ_TX: Hex = "0x335d60152c2192a23bab5d003516c78f3a9b35e4c910c00edc93e731819a56ea";
+/** Chainlink ETH/USD on Robinhood Chain mainnet (same feed list as lib/prices.ts). */
+const ETH_USD: Address = "0x78F3556b67E17Df817D51Ef5a990cDaF09E8d3A9";
+const LATEST_ROUND = [
+  {
+    type: "function",
+    name: "latestRoundData",
+    stateMutability: "view",
+    inputs: [],
+    outputs: [
+      { name: "roundId", type: "uint80" },
+      { name: "answer", type: "int256" },
+      { name: "startedAt", type: "uint256" },
+      { name: "updatedAt", type: "uint256" },
+      { name: "answeredInRound", type: "uint80" },
+    ],
+  },
+] as const;
+
+function usePqCost() {
+  const [v, setV] = useState<{ gas?: bigint; fee?: bigint; usd?: number; err?: string }>({});
+  useEffect(() => {
+    const c = clientFor(rhMainnet);
+    Promise.all([c.getTransactionReceipt({ hash: PQ_TX }), c.readContract({ address: ETH_USD, abi: LATEST_ROUND, functionName: "latestRoundData" })]).then(
+      ([r, p]) => {
+        const fee = r.gasUsed * r.effectiveGasPrice;
+        setV({ gas: r.gasUsed, fee, usd: (Number(formatEther(fee)) * Number(p[1])) / 1e8 });
+      },
+      (e) => setV({ err: errMsg(e) }),
+    );
+  }, []);
+  return v;
+}
+
+const WHY: [string, string, string][] = [
+  [
+    "Mechanism",
+    "An Arbitrum L2 that settles on Ethereum.",
+    "Robinhood Chain's sequencer gives transactions a fast soft confirmation, then posts them to Ethereum in blobs for hard finality. Qudit's contracts run there as ordinary Solidity. Quantum work happens off chain and comes back as data the contracts check.",
+  ],
+  [
+    "Function",
+    "Three things the chain lacks.",
+    "Randomness contracts can rely on, a wallet-paid path to quantum hardware, and custody under hash-based keys that quantum computers are not known to break.",
+  ],
+  [
+    "Goal",
+    "Assets you can hold for decades.",
+    "Stock tokens are long-term holdings. ECDSA keys are expected to fall to a large enough quantum computer; WOTS+ and SLH-DSA rest only on hash functions. Qudit lets that value move under keys built for that future.",
+  ],
+  [
+    "How",
+    "Commit first, reveal later, check everything.",
+    "Providers commit quantum values before any request exists. Each request takes up to 3 of them plus a future drand round. The contract checks every reveal against its commitment and the drand BLS signature, and slashes whoever stays silent.",
+  ],
+  [
+    "For whom",
+    "Holders, builders, operators.",
+    "Holders of stock tokens and USDG who want post-quantum custody. Builders of games, raffles and fair launches who need randomness. Developers who want IBM hardware from a wallet. Operators who earn by providing entropy or solving jobs.",
+  ],
+  [
+    "Why here",
+    "Real-world assets, gas cheap enough.",
+    "Robinhood Chain is built for tokenized equities and ETFs, so quantum-safe custody protects real value here. Post-quantum signatures are kilobytes and over a million gas to verify; on this L2 that is affordable (live number above). Chainlink stock feeds on chain feed the QAOA optimizer.",
+  ],
+];
+
+function WhyRobinhood() {
+  const pq = usePqCost();
+  return (
+    <section className="bg-paper text-graphite">
+      <div className="mx-auto max-w-6xl px-5 py-24 md:py-32">
+        <div className="grid items-center gap-14 lg:grid-cols-[0.9fr_1.1fr]">
+          <Reveal>
+            <IsoStack />
+          </Reveal>
+          <Reveal>
+            <Kicker light>Why Robinhood Chain</Kicker>
+            <h2 className="mt-5 text-5xl font-medium leading-[1.02] tracking-[-0.03em] md:text-6xl">
+              Real stocks on chain.
+              <br />
+              <span className="text-slate">Keys that outlast them.</span>
+            </h2>
+            <p className="mt-6 max-w-lg text-lg leading-relaxed text-slate">
+              Robinhood Chain is a permissionless Ethereum L2 built for tokenized real-world assets. Anyone can deploy to it, which is how Qudit lives
+              there: independent, open source, and not affiliated with Robinhood.
+            </p>
+            <div className="mt-10 flex flex-wrap items-end gap-x-5 gap-y-2">
+              <span className="text-7xl font-light leading-none tracking-tight md:text-8xl">
+                {pq.usd !== undefined ? `$${pq.usd < 0.01 ? pq.usd.toFixed(4) : pq.usd.toFixed(2)}` : <Num err={pq.err} />}
+              </span>
+              <span className="pb-1 font-mono text-[11px] uppercase leading-relaxed tracking-[0.16em] text-slate">
+                to verify one SLH-DSA signature on mainnet
+                <br />
+                {pq.gas !== undefined && pq.fee !== undefined
+                  ? `${Number(pq.gas).toLocaleString("en-US")} gas · ${formatEther(pq.fee)} ETH paid`
+                  : pq.err
+                    ? "could not read the receipt"
+                    : "reading the receipt…"}
+              </span>
+            </div>
+            <p className="mt-3 text-[13px] text-slate">
+              Fee from the receipt of{" "}
+              <a href={`https://robinhoodchain.blockscout.com/tx/${PQ_TX}`} target="_blank" rel="noreferrer" className="underline decoration-dotted underline-offset-4">
+                our recovery transaction
+              </a>
+              , priced with the Chainlink ETH/USD feed on Robinhood Chain right now.
+            </p>
+          </Reveal>
+        </div>
+
+        <div className="mt-24 grid gap-x-12 sm:grid-cols-2 lg:grid-cols-3">
+          {WHY.map(([label, title, body], i) => (
+            <Reveal key={label} delay={i * 60} className="border-t border-paper-line py-8">
+              <div className="font-mono text-[11px] uppercase tracking-[0.16em] text-v-deep">{label}</div>
+              <h3 className="mt-3 text-2xl font-medium leading-tight tracking-tight">{title}</h3>
+              <p className="mt-3 text-[15px] leading-relaxed text-slate">{body}</p>
+            </Reveal>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ testnet vs mainnet (dark)
+
+const COMPARE: [string, string, string][] = [
+  ["Gas", "Free test ETH from the faucet", "Real ETH, bridged or bought"],
+  ["Assets", "Test tokens with no value", "Stock tokens (NVDA, TSLA, SPY…) and USDG"],
+  ["Quantum hardware", "Real IBM QPUs", "Real IBM QPUs"],
+  ["Randomness bonds", "Test ETH at stake", "Real ETH at stake, slashed to the requester"],
+  ["Contracts", "Same code; new versions land here first", "Same code, after a full testnet run"],
+  ["Use it for", "Learning, integrating, breaking things", "Production apps and real holdings"],
+];
+
+function TwoNetworks() {
+  return (
+    <section className="bg-ink">
+      <div className="mx-auto max-w-6xl px-5 py-24 md:py-32">
+        <Reveal>
+          <Kicker>Testnet and mainnet</Kicker>
+          <h2 className="mt-5 max-w-4xl text-5xl font-medium leading-[1.02] tracking-[-0.03em] md:text-6xl">
+            Try it for free. <span className="text-mute">Use it for real.</span>
+          </h2>
+        </Reveal>
+        <div className="mt-12 grid gap-12 lg:grid-cols-[1fr_1.15fr]">
+          <Reveal className="space-y-6 text-[17px] leading-relaxed text-mute">
+            <p>
+              <span className="text-fg">Why not mainnet only?</span> Every action on mainnet costs real ETH: the fee for a random number, the reward for a
+              quantum job, the gas to open a vault. To try one feature you would first have to buy ETH, bridge it to Robinhood Chain, and then pay for
+              every mistake while you learn.
+            </p>
+            <p>
+              <span className="text-fg">Testnet removes that step.</span> Take free test ETH from the faucet and run a Bell circuit, open a vault, stream
+              a payment. The contracts are the same and the quantum jobs still run on real IBM hardware, so what you see is what mainnet does.
+            </p>
+            <p>
+              <span className="text-fg">Builders need it too.</span> Wire your contract's <code className="font-mono text-[0.85em] text-fg">onQuantumRandom</code>{" "}
+              callback against testnet, watch it settle, then point it at mainnet. We follow the same rule: every new contract version is deployed and run
+              end to end on testnet before mainnet.
+            </p>
+            <p>Switch with the network selector at the top right. With the same wallet, your address is the same on both.</p>
+          </Reveal>
+          <Reveal delay={100} className="min-w-0">
+            <div className="overflow-hidden rounded-2xl border border-line">
+              <div className="hidden grid-cols-[0.9fr_1fr_1fr] bg-panel-2 font-mono text-[11px] uppercase tracking-[0.14em] sm:grid">
+                <div className="px-4 py-3 text-dim" />
+                <div className="px-4 py-3 text-mute">Testnet · 46630</div>
+                <div className="px-4 py-3 text-q">Mainnet · 4663</div>
+              </div>
+              {COMPARE.map(([k, t, m], i) => (
+                <div key={k} className={`grid grid-cols-2 text-sm sm:grid-cols-[0.9fr_1fr_1fr] ${i ? "border-t border-line" : "sm:border-t sm:border-line"}`}>
+                  <div className="col-span-2 px-4 pt-3.5 font-mono text-[11px] uppercase tracking-[0.14em] text-dim sm:col-span-1 sm:py-3.5 sm:font-sans sm:text-sm sm:normal-case sm:tracking-normal">{k}</div>
+                  <div className="px-4 py-3.5 pt-1.5 text-mute sm:pt-3.5">
+                    <span className="block font-mono text-[10px] text-dim sm:hidden">Testnet</span>
+                    {t}
+                  </div>
+                  <div className="px-4 py-3.5 pt-1.5 text-fg sm:pt-3.5">
+                    <span className="block font-mono text-[10px] text-q sm:hidden">Mainnet</span>
+                    {m}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="mt-5 flex flex-wrap gap-3">
+              <a href="/faucet" className="rounded-lg border border-line-2 px-4 py-2 text-sm text-fg hover:border-mute">
+                Get test ETH →
+              </a>
+              <a href="/docs" className="rounded-lg px-4 py-2 text-sm text-mute hover:text-fg">
+                Read the docs
+              </a>
+            </div>
+          </Reveal>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ how a random number is made
+
+const STEPS: [string, string][] = [
+  ["Commit", "Providers run random circuits on IBM QPUs and commit a Merkle root of the values, with every raw sample, before any request exists."],
+  ["Request", "A contract calls requestRandomness() and pays the fee. The oracle assigns up to 3 providers and a drand round still in the future."],
+  ["Reveal", "Providers reveal their values with Merkle proofs. The drand signature is checked by a BLS pairing inside the EVM."],
+  ["Settle", "The contract mixes every reveal with the drand value and calls you back. A provider that stays silent loses its bond to you."],
+  ["Verify", "Anyone can recompute each batch's XEB score from the on-chain samples and replay any request, step by step."],
+];
+
+function HowItWorks() {
+  return (
+    <section className="border-t border-line bg-ink">
+      <div className="mx-auto max-w-6xl px-5 py-24 md:py-32">
+        <Reveal>
+          <Kicker>How it works</Kicker>
+          <h2 className="mt-5 text-5xl font-medium leading-[1.02] tracking-[-0.03em] md:text-6xl">
+            One random number, <span className="text-mute">start to finish.</span>
+          </h2>
+        </Reveal>
+        <ol className="mt-14">
+          {STEPS.map(([t, b], i) => (
+            <li key={t}>
+              <Reveal delay={i * 50} className="grid gap-2 border-t border-line py-7 md:grid-cols-[6rem_14rem_1fr] md:items-baseline">
+                <span className="font-mono text-xs text-q">0{i + 1}</span>
+                <span className="text-2xl font-medium tracking-tight">{t}</span>
+                <span className="max-w-2xl text-[15px] leading-relaxed text-mute">{b}</span>
+              </Reveal>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </section>
+  );
+}
+
+// ------------------------------------------------------------------ builders + trust (light)
+
+const TRUST: [string, string, string][] = [
+  ["Vault", "Every WOTS+ and SLH-DSA signature, M-of-N threshold, key rotation, recovery timelock.", "Nothing, but you must back up your seed."],
+  [
+    "Randomness",
+    "Commitments before requests, Merkle reveals, the drand BLS signature, slashing on timeout.",
+    "That a batch came from a QPU. Its samples, circuit seed and IBM job id are on chain so anyone can recompute the XEB score; the IBM job itself is visible only to its operator.",
+  ],
+  ["Compute", "Escrow, solver bonds, deadlines, challenge window.", "That results came from the named backend. Disputes go to an arbiter."],
+  ["Swap · Streams", "Everything: escrow, hash locks, timelocks, pro-rata fills, accrual.", "The other chain's leg of a cross-chain swap."],
+];
+
+function Builders() {
+  return (
+    <section className="bg-paper text-graphite">
+      <div className="mx-auto max-w-6xl px-5 py-24 md:py-32">
+        <div className="grid gap-12 lg:grid-cols-[1fr_1.1fr]">
+          <Reveal>
+            <Kicker light>For builders</Kicker>
+            <h2 className="mt-5 text-5xl font-medium leading-[1.02] tracking-[-0.03em] md:text-6xl">
+              One call. <span className="text-slate">A callback with 256 bits.</span>
+            </h2>
+            <p className="mt-6 max-w-md text-lg leading-relaxed text-slate">
+              No subscription and no API key. Pay the fee in ETH, get the value delivered to your contract, and keep the full transcript on chain for
+              anyone to audit.
+            </p>
+          </Reveal>
+          <Reveal delay={100} className="min-w-0">
             <Code>{`interface IQuantumRandomOracle {
   function fee() external view returns (uint96);
   function requestRandomness(bytes32 seed, uint32 callbackGas)
@@ -194,47 +615,72 @@ contract Raffle {
     winner = players[rnd % players.length];
   }
 }`}</Code>
-          </div>
+          </Reveal>
         </div>
-      </section>
 
-      <section className="mx-auto max-w-6xl px-5 pt-24">
-        <div className="font-mono text-xs uppercase tracking-[0.2em] text-q">Trust model, stated plainly</div>
-        <h2 className="mt-3 text-3xl font-semibold tracking-tight">What the chain proves, and what it can't.</h2>
-        <div className="mt-8 overflow-hidden rounded-2xl border border-line">
-          <table className="w-full text-left text-sm">
-            <thead className="bg-panel-2 text-xs uppercase tracking-wider text-mute">
-              <tr>
-                <th className="px-5 py-3 font-medium">Module</th>
-                <th className="px-5 py-3 font-medium">Enforced on chain</th>
-                <th className="px-5 py-3 font-medium">Checked off chain</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-line">
-              <tr>
-                <td className="px-5 py-4 text-fg">Vault</td>
-                <td className="px-5 py-4 text-mute">Every WOTS+ and SLH-DSA signature, M-of-N threshold, key rotation, recovery timelock</td>
-                <td className="px-5 py-4 text-mute">Nothing — but you must back up your seed</td>
-              </tr>
-              <tr>
-                <td className="px-5 py-4 text-fg">Randomness</td>
-                <td className="px-5 py-4 text-mute">Values committed before requests, Merkle reveal, drand round checked by BLS signature, slashing on timeout</td>
-                <td className="px-5 py-4 text-mute">That a batch came from a QPU. Its raw samples, circuit seed and IBM job id are published on chain, so anyone can recompute the XEB score and the committed values; the IBM job itself is visible only to the operator</td>
-              </tr>
-              <tr>
-                <td className="px-5 py-4 text-fg">Compute</td>
-                <td className="px-5 py-4 text-mute">Escrow, solver bonds, deadlines, challenge window</td>
-                <td className="px-5 py-4 text-mute">That results came from the named backend (disputes go to an arbiter)</td>
-              </tr>
-              <tr>
-                <td className="px-5 py-4 text-fg">Swap · Streams</td>
-                <td className="px-5 py-4 text-mute">Everything: escrow, hash locks, timelocks, pro-rata fills, accrual</td>
-                <td className="px-5 py-4 text-mute">The other chain's leg of a cross-chain swap</td>
-              </tr>
-            </tbody>
-          </table>
+        <Reveal className="mt-24">
+          <Kicker light>Trust model, stated plainly</Kicker>
+          <h3 className="mt-5 text-3xl font-medium tracking-tight md:text-4xl">What the chain proves, and what it can't.</h3>
+        </Reveal>
+        <div className="mt-8 grid gap-x-12 md:grid-cols-2">
+          {TRUST.map(([m, on, off]) => (
+            <Reveal key={m} className="border-t border-paper-line py-7">
+              <div className="text-xl font-medium tracking-tight">{m}</div>
+              <div className="mt-3 grid gap-3 text-[14px] leading-relaxed sm:grid-cols-2">
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-q-deep">Enforced on chain</div>
+                  <p className="mt-1 text-slate">{on}</p>
+                </div>
+                <div>
+                  <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-v-deep">Checked off chain</div>
+                  <p className="mt-1 text-slate">{off}</p>
+                </div>
+              </div>
+            </Reveal>
+          ))}
         </div>
-      </section>
+      </div>
+    </section>
+  );
+}
+
+function Closing() {
+  return (
+    <section className="bg-ink">
+      <div className="mx-auto max-w-6xl px-5 py-28 md:py-40">
+        <Reveal>
+          <h2 className="text-5xl font-medium leading-[1.02] tracking-[-0.035em] md:text-7xl">
+            Quantum-safe by default.
+            <br />
+            <span className="text-mute">Verifiable by anyone.</span>
+          </h2>
+          <div className="mt-10 flex flex-wrap gap-3">
+            <a href="/compute" className="rounded-lg bg-q px-5 py-2.5 text-sm font-medium text-ink hover:brightness-110">
+              Open the app
+            </a>
+            <a href={REPO_URL} target="_blank" rel="noreferrer" className="rounded-lg border border-line-2 px-5 py-2.5 text-sm font-medium text-fg hover:border-mute">
+              Read the code
+            </a>
+          </div>
+        </Reveal>
+      </div>
+    </section>
+  );
+}
+
+export function Home() {
+  return (
+    <div>
+      <Hero />
+      <NetCards />
+      <Ticker />
+      <Problem />
+      <LiveModules />
+      <WhyRobinhood />
+      <TwoNetworks />
+      <HowItWorks />
+      <Builders />
+      <Closing />
     </div>
   );
 }

@@ -70,6 +70,14 @@ function unreachable(err: Error) {
   return err instanceof BaseError && !!err.walk((e) => e instanceof HttpRequestError || e instanceof TimeoutError);
 }
 
+const clients = new Map<number, PublicClient>();
+/** A shared read-only client for a chain other than the selected one (the landing page reads both networks). */
+export function clientFor(chain: SupportedChain): PublicClient {
+  let c = clients.get(chain.id);
+  if (!c) clients.set(chain.id, (c = createPublicClient({ chain, transport: publicTransport(chain) }) as PublicClient));
+  return c;
+}
+
 function publicTransport(chain: SupportedChain): Transport {
   const url = chain.rpcUrls.default.http[0];
   const extra = FALLBACK_RPCS[chain.id] ?? [];

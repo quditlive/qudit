@@ -14,6 +14,7 @@ import { Streams } from "./pages/Streams";
 import { Explorer } from "./pages/Explorer";
 import { Faucet } from "./pages/Faucet";
 import { LiveBadge } from "./components/Live";
+import { usePath } from "./lib/router";
 
 const NAV = [
   ["compute", "Compute"],
@@ -28,24 +29,14 @@ const NAV = [
 ] as const;
 
 function useRoute() {
-  const get = () => window.location.hash.replace(/^#\/?/, "").split("/")[0] || "home";
-  const [r, setR] = useState(get);
-  useEffect(() => {
-    const on = () => {
-      setR(get());
-      window.scrollTo(0, 0);
-    };
-    window.addEventListener("hashchange", on);
-    return () => window.removeEventListener("hashchange", on);
-  }, []);
-  return r;
+  return usePath()[0] || "home";
 }
 
 export const REPO_URL = "https://github.com/quditlive/qudit";
 
 function Logo() {
   return (
-    <a href="#/" className="flex items-center gap-2.5">
+    <a href="/" className="flex items-center gap-2.5">
       <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden>
         <circle cx="10" cy="16" r="7.5" fill="none" stroke="var(--color-q)" strokeWidth="2" />
         <circle cx="16" cy="16" r="7.5" fill="none" stroke="#93c6f1" strokeWidth="2" />
@@ -122,7 +113,7 @@ function Header({ route }: { route: string }) {
           {NAV.map(([k, label]) => (
             <a
               key={k}
-              href={`#/${k}`}
+              href={`/${k}`}
               className={`rounded-md px-2 py-1.5 text-sm transition ${route === k ? "bg-panel-2 text-fg" : "text-mute hover:text-fg"}`}
             >
               {label}
@@ -186,7 +177,7 @@ function MobileNav({ route }: { route: string }) {
       {NAV.map(([k, label]) => (
         <a
           key={k}
-          href={`#/${k}`}
+          href={`/${k}`}
           aria-current={route === k ? "page" : undefined}
           className={`shrink-0 rounded-md px-2.5 py-1 text-sm ${route === k ? "bg-panel-2 text-fg" : "text-mute"}`}
         >
@@ -197,17 +188,46 @@ function MobileNav({ route }: { route: string }) {
   );
 }
 
-function Footer() {
+const FOOTER: [string, [string, string][]][] = [
+  ["Protocol", [["/compute", "Compute"], ["/random", "Randomness"], ["/vault", "Vault"], ["/swap", "Swap"], ["/streams", "Streams"]]],
+  ["Network", [["/network", "Nodes"], ["/explorer", "Explorer"], ["/faucet", "Testnet faucet"], ["/docs", "Docs"]]],
+  ["Project", [[REPO_URL, "GitHub"], [`${REPO_URL}#deployments`, "Contract addresses"], [`${REPO_URL}/blob/main/LICENSE`, "MIT license"]]],
+];
+
+function Footer({ home }: { home: boolean }) {
   return (
-    <footer className="mt-24 border-t border-line">
-      <div className="mx-auto flex max-w-6xl flex-col gap-2 px-5 py-8 text-xs text-dim md:flex-row md:justify-between">
-        <span>
-          Qudit Protocol — open-source quantum infrastructure for Robinhood Chain. Experimental, unaudited software.{" "}
-          <a href={REPO_URL} target="_blank" rel="noreferrer" className="text-mute underline-offset-2 hover:text-fg hover:underline">
-            Source on GitHub
-          </a>
-        </span>
-        <span>Independent project, not affiliated with Robinhood Markets, Inc., IBM or any hardware provider.</span>
+    <footer className={`border-t border-line ${home ? "" : "mt-24"}`}>
+      <div className="mx-auto grid max-w-6xl gap-10 px-5 py-14 md:grid-cols-[1.4fr_1fr_1fr_1fr]">
+        <div>
+          <Logo />
+          <p className="mt-4 max-w-xs text-xs leading-relaxed text-dim">
+            Open-source quantum infrastructure for Robinhood Chain. Experimental, unaudited software. Independent project, not affiliated with Robinhood
+            Markets, Inc., IBM or any hardware provider.
+          </p>
+        </div>
+        {FOOTER.map(([title, links], i) => (
+          <div key={title}>
+            <div className="inline-block rounded border border-line-2 px-1.5 font-mono text-[10px] text-dim">0{i + 1}</div>
+            <div className="mt-3 font-mono text-[11px] uppercase tracking-[0.16em] text-mute">{title}</div>
+            <ul className="mt-3 space-y-2 text-sm">
+              {links.map(([href, label]) => (
+                <li key={label}>
+                  <a
+                    href={href}
+                    {...(href.startsWith("http") ? { target: "_blank", rel: "noreferrer" } : {})}
+                    className="text-mute transition hover:text-q"
+                  >
+                    {label}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+      <div className="mx-auto flex max-w-6xl justify-between border-t border-line px-5 py-5 font-mono text-[11px] text-dim">
+        <span>© {new Date().getFullYear()} Qudit Protocol · the quantum layer</span>
+        <span>qudit.live</span>
       </div>
     </footer>
   );
@@ -234,7 +254,7 @@ export function App() {
       <main className={route === "home" ? "" : "mx-auto max-w-6xl px-5 pt-10"}>
         <Page />
       </main>
-      <Footer />
+      <Footer home={route === "home"} />
     </div>
   );
 }

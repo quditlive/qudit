@@ -105,7 +105,7 @@ export function HeroLive() {
         ) : latest === null ? (
           <p className="mt-2 text-sm text-mute">
             {count === 0n ? "No randomness has been requested on this chain yet." : `None of the newest ${LOOKBACK} requests is fulfilled yet.`}{" "}
-            <a href="#/random" className="text-q hover:underline">
+            <a href="/random" className="text-q hover:underline">
               Request one
             </a>
           </p>
@@ -127,7 +127,7 @@ export function HeroLive() {
               <span>drand round {latest.beaconRound.toString()}</span>
               <span>{ago(latest.requestedAt)}</span>
             </div>
-            <a href="#/random" className="mt-3 inline-block text-xs text-q hover:underline">
+            <a href="/random" className="mt-3 inline-block text-xs text-q hover:underline">
               Verify it on the Randomness page →
             </a>
           </>

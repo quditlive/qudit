@@ -29,7 +29,7 @@ export function Docs() {
       <aside className="hidden lg:block">
         <nav className="sticky top-24 space-y-2 text-sm text-mute">
           {TOC.map(([id, t]) => (
-            <a key={id} href="#/docs" onClick={(e) => (e.preventDefault(), document.getElementById(id)?.scrollIntoView())} className="block hover:text-fg">
+            <a key={id} href="/docs" onClick={(e) => (e.preventDefault(), document.getElementById(id)?.scrollIntoView())} className="block hover:text-fg">
               {t}
             </a>
           ))}

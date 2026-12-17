@@ -8,3 +8,6 @@ web/dist/
 node/data/
 # local devnet deployment is throwaway
 shared/deployments/31337.json
+
+# design references (local only)
+*.mp4

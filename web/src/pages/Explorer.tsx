@@ -5,6 +5,7 @@ import { ABI, JOB_STATUS, oracleFromBlock, SOURCE_LABEL, SWAP_KIND, type Deploym
 import { explorerAddress, explorerTx } from "../lib/chains";
 import { byNewest, decodeQuditLogs, earliestBlock, feedEvents, getLogsChunked, quditSources, type Module, type QLog, type Source } from "../lib/logs";
 import { useWallet } from "../lib/wallet";
+import { navigate, usePath } from "../lib/router";
 import { ago, errMsg, eth, fromDataUri, short } from "../lib/format";
 
 const WINDOW = 200_000n;
@@ -74,8 +75,7 @@ function parseQuery(raw: string): Query {
 }
 
 const hashQuery = () => {
-  const h = window.location.hash.replace(/^#\/?/, "");
-  const rest = h.split("/").slice(1).join("/");
+  const rest = window.location.pathname.split("/").slice(2).join("/");
   try {
     return decodeURIComponent(rest);
   } catch {
@@ -124,7 +124,7 @@ function Val({ k, v, ctx }: { k: string; v: unknown; ctx: Ctx }): ReactNode {
       return (
         <span className="font-mono">
           {(v.length - 2) / 2} bytes{" "}
-          <a href="#/randomness" className="font-sans text-q underline decoration-dotted">
+          <a href="/random" className="font-sans text-q underline decoration-dotted">
             verify
           </a>
         </span>
@@ -469,20 +469,15 @@ export function Explorer() {
   const [times, setTimes] = useState<Map<string, bigint>>(new Map());
   const gen = useRef(0);
 
-  // Follow the URL (#/explorer/<query>) so rows elsewhere can link here.
+  // Follow the URL (/explorer/<query>) so rows elsewhere can link here.
+  const urlQuery = usePath().slice(1).join("/");
   useEffect(() => {
-    const on = () => {
-      if (!window.location.hash.replace(/^#\/?/, "").startsWith("explorer")) return;
-      const q = hashQuery();
-      setQText(q);
-      setInput(q);
-    };
-    window.addEventListener("hashchange", on);
-    return () => window.removeEventListener("hashchange", on);
-  }, []);
+    setQText(urlQuery);
+    setInput(urlQuery);
+  }, [urlQuery]);
 
   const search = useCallback((q: string) => {
-    window.location.hash = q.trim() ? `#/explorer/${encodeURIComponent(q.trim())}` : "#/explorer";
+    navigate(q.trim() ? `/explorer/${encodeURIComponent(q.trim())}` : "/explorer");
   }, []);
 
   const scan = useCallback(
@@ -884,7 +879,7 @@ function StructCard({ kind, id, search }: { kind: StructKind; id: bigint; search
                         <a href={explorerTx(chain, v.evidence.tx)} target="_blank" rel="noreferrer" className="text-xs text-dim hover:text-q">
                           tx ↗
                         </a>{" "}
-                        · <a href="#/randomness" className="text-q underline decoration-dotted">verify the transcript on the Randomness page</a>
+                        · <a href="/random" className="text-q underline decoration-dotted">verify the transcript on the Randomness page</a>
                       </span>
                     ) : (
                       <span className="text-dim">no BatchEvidence log for this batch</span>
