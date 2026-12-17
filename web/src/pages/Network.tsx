@@ -377,7 +377,7 @@ export function Network() {
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[760px] text-left text-sm">
-                  <thead className="text-xs uppercase tracking-wider text-mute">
+                  <thead className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-mute">
                     <tr>
                       <th className="py-2 pr-4 font-medium">Operator</th>
                       <th className="py-2 pr-4 text-right font-medium">Batches</th>
@@ -597,7 +597,7 @@ function NodeRegistryCard({ registry, reg, nodes, err, onRetry }: { registry?: A
       ) : (
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-left text-sm">
-            <thead className="text-xs uppercase tracking-wider text-mute">
+            <thead className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-mute">
               <tr>
                 <th className="py-2 pr-4 font-medium">Operator</th>
                 <th className="py-2 pr-4 font-medium">Roles</th>

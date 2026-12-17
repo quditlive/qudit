@@ -107,3 +107,38 @@ select {
   background-image: radial-gradient(var(--color-paper-line) 1px, transparent 1px);
   background-size: 14px 14px;
 }
+
+/* Picker: desktop panel and phone sheet */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+}
+.pop-in {
+  animation: pop-in 0.14s ease-out;
+}
+@keyframes sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+.sheet-in {
+  animation: sheet-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pop-in,
+  .sheet-in {
+    animation: none;
+  }
+}
+
+/* App cards: a brand hairline along the top edge, like the logo's three rings */
+.card::before {
+  content: "";
+  position: absolute;
+  inset: -1px 24px auto;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--color-q) 55%, transparent), #93c6f180, color-mix(in srgb, var(--color-v) 55%, transparent), transparent);
+  pointer-events: none;
+}

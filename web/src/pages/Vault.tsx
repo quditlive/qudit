@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Children, isValidElement, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   decodeFunctionData,
   encodeFunctionData,
@@ -17,6 +17,7 @@ import {
 import { findKeyIndex, pkHash, randomSeed, recoveryConfigHash, recoveryMessage, signApproval, vaultDigest, type VaultCall } from "@shared/wots";
 import { keygenFromSeed, sign as slhSign, verify as slhVerify } from "@shared/slhdsa";
 import { Badge, Button, Card, Field, Input, Mono, PageHead, Stat, TextArea, TxNote, type TxState } from "../components/ui";
+import { Picker } from "../components/Picker";
 import { ABI } from "../lib/contracts";
 import { KNOWN_TOKENS, explorerAddress } from "../lib/chains";
 import { useWallet } from "../lib/wallet";
@@ -120,9 +121,13 @@ function CopyButton({ text, label = "Copy", onCopied }: { text: string; label?: 
   );
 }
 
-const Select = (p: React.SelectHTMLAttributes<HTMLSelectElement>) => (
-  <select {...p} className={`w-full rounded-lg border border-line-2 bg-ink px-3 py-2 text-sm text-fg ${p.className ?? ""}`} />
-);
+/** Native-select API (<option> children, onChange(e)) drawn with the Picker. */
+function Select({ value, onChange, children, className = "" }: { value: string | number; onChange(e: { target: { value: string } }): void; children: ReactNode; className?: string }) {
+  const options = Children.toArray(children)
+    .filter(isValidElement)
+    .map((o: any) => ({ value: String(o.props.value), label: o.props.children }));
+  return <Picker value={String(value)} onChange={(v) => onChange({ target: { value: v } })} options={options} className={/\bw-/.test(className) ? className : `w-full ${className}`} />;
+}
 
 const Warn = ({ children, tone = "warn" }: { children: ReactNode; tone?: "warn" | "bad" | "ok" }) => {
   const c = { warn: "border-warn/40 bg-warn/5 text-warn", bad: "border-bad/40 bg-bad/5 text-bad", ok: "border-ok/40 bg-ok/5 text-ok" }[tone];
@@ -464,11 +469,11 @@ function CreateVault({ onReady }: { onReady: (s: Session) => void }) {
       <Card title="Review new vault" className="lg:col-span-2">
         <div className="space-y-4 text-sm">
           <div>
-            <div className="text-xs uppercase tracking-wider text-mute">Vault address (counterfactual — it can receive funds before deployment)</div>
+            <div className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-mute">Vault address (counterfactual — it can receive funds before deployment)</div>
             <Mono className="text-fg">{draft.vault}</Mono>
           </div>
           <div>
-            <div className="text-xs uppercase tracking-wider text-mute">
+            <div className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-mute">
               Signers · {draft.threshold} of {draft.signers.length}
             </div>
             {draft.signers.map((s, i) => (
@@ -799,7 +804,7 @@ function LinkPanel({ session, commit, onLock }: { session: Session; commit: (s: 
     <Card title="Link co-signer key to a vault" className="max-w-2xl" right={<Button variant="ghost" onClick={onLock}>Lock</Button>}>
       <div className="space-y-4 text-sm">
         <div>
-          <div className="text-xs uppercase tracking-wider text-mute">Your slot-0 commitment</div>
+          <div className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-mute">Your slot-0 commitment</div>
           <Mono className="text-q">{commitment}</Mono>
         </div>
         <Field label="Vault address">
@@ -1128,9 +1133,9 @@ function VaultView({ vault, session, commit, onLock }: { vault: Address; session
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-panel px-5 py-4">
+      <div className="card relative flex flex-wrap items-center gap-3 rounded-2xl border border-line bg-gradient-to-b from-panel-2/70 to-panel px-5 py-4">
         <div>
-          <div className="text-xs uppercase tracking-wider text-mute">{record.label}</div>
+          <div className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-mute">{record.label}</div>
           <a href={explorerAddress(chain, vault)} target="_blank" rel="noreferrer" className="font-mono text-sm text-fg hover:text-q">
             {vault}
           </a>
@@ -1753,7 +1758,7 @@ function CoSign({
         </div>
         {req && (
           <div className="space-y-3 rounded-lg border border-line p-3">
-            <div className="text-xs uppercase tracking-wider text-mute">You are approving{req.label ? ` · ${req.label}` : ""}</div>
+            <div className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-mute">You are approving{req.label ? ` · ${req.label}` : ""}</div>
             <CallList calls={callsOf(req.calls)} vault={vault} />
             <Mono className="text-dim">digest {req.digest}</Mono>
             <div className="flex flex-wrap gap-2">
@@ -1910,7 +1915,7 @@ function Recovery({
         <div className="grid gap-5 lg:grid-cols-2">
           <div className="space-y-3 text-sm">
             <div>
-              <div className="text-xs uppercase tracking-wider text-mute">SLH-DSA-SHA2-128s public key</div>
+              <div className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-mute">SLH-DSA-SHA2-128s public key</div>
               <Mono>{oc.recoveryKey}</Mono>
             </div>
             <div className="text-mute">

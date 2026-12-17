@@ -244,7 +244,7 @@ export function Randomness() {
                 <TxNote tx={tx} />
                 {mineReq && (
                   <div className="rounded-xl border border-line bg-ink p-4">
-                    <div className="text-xs uppercase tracking-wider text-mute">
+                    <div className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-mute">
                       Request #{String(mineReq.id)} · {mineReq.sources} quantum source{mineReq.sources === 1 ? "" : "s"} + drand round {String(mineReq.beaconRound)}
                     </div>
                     {mineReq.randomness ? (
@@ -295,7 +295,7 @@ oracle.randomnessOf(id); // 0 while pending`}</Code>
           <h2 className="mb-4 mt-10 text-lg font-semibold">Recent requests</h2>
           <div className="overflow-x-auto rounded-2xl border border-line">
             <table className="w-full min-w-[760px] text-left text-sm">
-              <thead className="bg-panel-2 text-xs uppercase tracking-wider text-mute">
+              <thead className="bg-panel-2 font-mono text-[10.5px] uppercase tracking-[0.16em] text-mute">
                 <tr>
                   <th className="px-4 py-2.5 font-medium">#</th>
                   <th className="px-4 py-2.5 font-medium">Requester</th>
@@ -424,13 +424,14 @@ function TrustModel() {
   return (
     <div className="mb-6 grid gap-3 md:grid-cols-3">
       {[
-        ["1 · Committed first", "Providers measure quantum hardware and commit a Merkle root of the values, with a bond, before any request can use them. They cannot change a value later."],
-        ["2 · Mixed with drand", "Each request is tied to a drand round that did not exist yet. The oracle checks the round's BLS signature on chain, so no provider can predict the result."],
-        ["3 · Re-checkable", "IBM batches publish every measured sample on chain. Anyone can recompute the XEB score and the committed values; withholding providers lose their bond."],
-      ].map(([t, d]) => (
-        <div key={t} className="rounded-xl border border-line bg-panel p-4">
-          <div className="text-sm font-medium text-fg">{t}</div>
-          <p className="mt-1 text-xs leading-relaxed text-mute">{d}</p>
+        ["Committed first", "Providers measure quantum hardware and commit a Merkle root of the values, with a bond, before any request can use them. They cannot change a value later."],
+        ["Mixed with drand", "Each request is tied to a drand round that did not exist yet. The oracle checks the round's BLS signature on chain, so no provider can predict the result."],
+        ["Re-checkable", "IBM batches publish every measured sample on chain. Anyone can recompute the XEB score and the committed values; withholding providers lose their bond."],
+      ].map(([t, d], i) => (
+        <div key={t} className="card relative rounded-2xl border border-line bg-gradient-to-b from-panel-2/70 to-panel p-5">
+          <div className="font-mono text-[11px] text-q">0{i + 1}</div>
+          <div className="mt-2 text-xl font-medium tracking-tight text-fg">{t}</div>
+          <p className="mt-2 text-sm leading-relaxed text-mute">{d}</p>
         </div>
       ))}
       <p className="text-xs text-dim md:col-span-3">
@@ -617,7 +618,7 @@ function QuantumArt({ available }: { available?: bigint }) {
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {list.map((t) => (
-              <a key={String(t.id)} href={`/explorer/token:${t.id}`} className="group rounded-2xl border border-line bg-panel p-2 transition hover:border-line-2">
+              <a key={String(t.id)} href={`/explorer/token:${t.id}`} className="group rounded-2xl border border-line bg-gradient-to-b from-panel-2/70 to-panel p-2 transition hover:border-q/40">
                 {t.image ? (
                   <img src={t.image} alt={t.name ?? `#${t.id}`} className="aspect-square w-full rounded-xl" loading="lazy" />
                 ) : (

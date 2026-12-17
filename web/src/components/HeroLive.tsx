@@ -91,7 +91,7 @@ export function HeroLive() {
       )}
 
       <div className="mt-4 border-t border-line pt-4">
-        <div className="text-xs uppercase tracking-wider text-dim">Latest quantum randomness</div>
+        <div className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-dim">Latest quantum randomness</div>
         {!deployment ? (
           <p className="mt-2 text-sm text-mute">The oracle is not deployed on {chain.name} yet.</p>
         ) : err ? (

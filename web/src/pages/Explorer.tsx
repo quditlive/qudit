@@ -246,7 +246,7 @@ function LogTable({ rows, times, search, empty }: { rows: QLog[]; times: Map<str
     <>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[760px] text-left text-sm">
-          <thead className="text-xs uppercase tracking-wider text-mute">
+          <thead className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-mute">
             <tr>
               <th className="py-2 pr-4 font-medium">Module</th>
               <th className="py-2 pr-4 font-medium">Event</th>
@@ -897,7 +897,7 @@ function StructCard({ kind, id, search }: { kind: StructKind; id: bigint; search
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[640px] text-left text-sm">
-                    <thead className="text-xs uppercase tracking-wider text-mute">
+                    <thead className="font-mono text-[10.5px] uppercase tracking-[0.16em] text-mute">
                       <tr>
                         <th className="py-2 pr-4 font-medium">#</th>
                         <th className="py-2 pr-4 font-medium">Provider</th>

@@ -3,6 +3,7 @@ import { parseEther, zeroAddress } from "viem";
 import { PRESETS, distribution, parseQasm, sample, toQasm3, type Counts } from "@shared/qsim";
 import { Button, Card, Field, Input, NotDeployed, PageHead, TextArea, TxNote } from "../components/ui";
 import { Histogram } from "../components/Histogram";
+import { Picker } from "../components/Picker";
 import { ABI } from "../lib/contracts";
 import { useWallet } from "../lib/wallet";
 import { navigate, usePath } from "../lib/router";
@@ -101,24 +102,21 @@ function Playground() {
         <Card
           title="Circuit"
           right={
-            <select
+            <Picker
+              size="sm"
+              title="Template"
               value={preset}
-              onChange={(e) => {
-                const k = e.target.value;
+              onChange={(k) => {
                 setPreset(k);
                 if (PRESETS[k]) setSrc(PRESETS[k].qasm);
                 setSim(null);
               }}
-              className="rounded-md border border-line-2 bg-ink px-2 py-1 text-xs text-fg"
-              aria-label="Template"
-            >
-              <option value="">Custom</option>
-              {Object.entries(PRESETS).map(([k, p]) => (
-                <option key={k} value={k}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: "", label: "Custom", sub: "your own OpenQASM" },
+                ...Object.entries(PRESETS).map(([k, p]) => ({ value: k, label: p.title, sub: p.desc })),
+              ]}
+              className="max-w-48"
+            />
           }
         >
           {PRESETS[preset] && <p className="mb-3 text-sm text-mute">{PRESETS[preset].desc}</p>}

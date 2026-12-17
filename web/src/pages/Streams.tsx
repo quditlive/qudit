@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { erc20Abi, getAbiItem, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { Badge, Button, Card, Field, Input, Mono, NotDeployed, PageHead, TxNote, type TxState } from "../components/ui";
+import { Picker } from "../components/Picker";
 import { ABI } from "../lib/contracts";
 import { KNOWN_TOKENS } from "../lib/chains";
 import { useWallet } from "../lib/wallet";
@@ -385,15 +386,17 @@ function CreateStream({ stream, onDone }: { stream: Address; onDone: () => void 
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Asset">
-            <select value={tokenSel} onChange={(e) => setTokenSel(e.target.value)} className="w-full rounded-lg border border-line-2 bg-ink px-3 py-2 text-sm text-fg">
-              <option value="eth">ETH</option>
-              {known.map((t) => (
-                <option key={t.address} value={t.address}>
-                  {t.symbol}
-                </option>
-              ))}
-              <option value="custom">Custom ERC-20</option>
-            </select>
+            <Picker
+              title="Asset"
+              value={tokenSel}
+              onChange={setTokenSel}
+              className="w-full"
+              options={[
+                { value: "eth", label: "ETH", sub: "native" },
+                ...known.map((t) => ({ value: t.address, label: t.symbol, sub: t.address })),
+                { value: "custom", label: "Custom ERC-20", sub: "paste an address" },
+              ]}
+            />
           </Field>
           <Field label={`Amount${meta ? ` (${meta.symbol})` : ""}`}>
             <Input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.0" />

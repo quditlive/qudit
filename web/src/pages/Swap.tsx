@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { erc20Abi, getAbiItem, parseAbi, sha256, toHex, zeroAddress, type Address, type Hex, type PublicClient } from "viem";
 import { Badge, Button, Card, Field, Input, Mono, NotDeployed, PageHead, TxNote, type TxState } from "../components/ui";
+import { Picker } from "../components/Picker";
 import { ABI, SWAP_KIND } from "../lib/contracts";
 import { KNOWN_TOKENS } from "../lib/chains";
 import { useWallet } from "../lib/wallet";
@@ -217,19 +218,16 @@ function AssetPicker({ label, f, set, meta }: { label: string; f: AssetForm; set
       </div>
       {f.kind === 1 && (
         <Field label="Token">
-          <select
+          <Picker
+            title="Token"
             value={f.preset || (known.length ? "" : "custom")}
-            onChange={(e) => set({ ...f, preset: e.target.value })}
-            className="w-full rounded-lg border border-line-2 bg-ink px-3 py-2 text-sm text-fg"
-          >
-            <option value="">Choose…</option>
-            {known.map((t) => (
-              <option key={t.address} value={t.address}>
-                {t.symbol} · {short(t.address)}
-              </option>
-            ))}
-            <option value="custom">Custom address</option>
-          </select>
+            onChange={(v) => set({ ...f, preset: v })}
+            options={[
+              ...known.map((t) => ({ value: t.address, label: t.symbol, sub: t.address })),
+              { value: "custom", label: "Custom address", sub: "any ERC-20 on this chain" },
+            ]}
+            className="w-full"
+          />
         </Field>
       )}
       {f.kind !== 0 && (f.kind !== 1 || f.preset === "custom" || !known.length) && (

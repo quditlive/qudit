@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { keccak256, parseEther, toBytes, zeroAddress, type Address } from "viem";
 import { PRESETS, parseQasm, toQasm3 } from "@shared/qsim";
 import { Badge, Button, Card, Field, Input, Mono, NotDeployed, TextArea, TxNote } from "../../components/ui";
+import { Picker } from "../../components/Picker";
 import { ABI } from "../../lib/contracts";
 import { useWallet } from "../../lib/wallet";
 import { errMsg, fromDataUri, short, toDataUri } from "../../lib/format";
@@ -18,6 +19,7 @@ export function Programs() {
   const [err, setErr] = useState("");
   const [name, setName] = useState("Bernstein–Vazirani 1011");
   const [src, setSrc] = useState(PRESETS.bv.qasm);
+  const [tpl, setTpl] = useState("bv");
   const [royalty, setRoyalty] = useState(5);
   const [runShots, setRunShots] = useState(1000);
   const [runReward, setRunReward] = useState("0.001");
@@ -106,17 +108,16 @@ export function Programs() {
             <Input value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
           <Field label="OpenQASM 3" hint="Start from a template, then edit.">
-            <select
-              onChange={(e) => PRESETS[e.target.value] && (setSrc(PRESETS[e.target.value].qasm), setName(PRESETS[e.target.value].title))}
-              className="mb-2 w-full rounded-md border border-line-2 bg-ink px-2 py-1.5 text-xs text-fg"
-              defaultValue="bv"
-            >
-              {Object.entries(PRESETS).map(([k, p]) => (
-                <option key={k} value={k}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
+            <Picker
+              title="Template"
+              value={tpl}
+              onChange={(k) => {
+                setTpl(k);
+                if (PRESETS[k]) (setSrc(PRESETS[k].qasm), setName(PRESETS[k].title));
+              }}
+              options={Object.entries(PRESETS).map(([k, x]) => ({ value: k, label: x.title, sub: x.desc }))}
+              className="mb-2 w-full"
+            />
             <TextArea rows={9} spellCheck={false} value={src} onChange={(e) => setSrc(e.target.value)} />
           </Field>
           <Field label="Royalty (% of each run's reward, max 20)">
