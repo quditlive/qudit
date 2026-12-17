@@ -32,13 +32,20 @@ All sources verified on [Blockscout](https://explorer.testnet.chain.robinhood.co
 
 ### Robinhood Chain mainnet (4663)
 
-Live today: the randomness oracle, the first compute market and the Lamport vault factory below, verified on Sourcify. The v2 contract set above is deployed on testnet and goes to mainnet next.
+The full v2 set was deployed on 2026-12-17, and every source is verified on Sourcify (exact match). The faucet is testnet only. The v1 market and the Lamport vault factory stay on chain, but v2 supersedes them.
 
-| Contract | Address |
-|---|---|
-| `QuantumRandomOracle` | `0x477d0eb15c93c700a0f7e0cab402e591e79f9565` |
-| `QuantumComputeMarket` (v1) | `0x7be04bc1ad99637fad56d9a3540560d5bf43c608` |
-| `QuantumVaultFactory` (v1, Lamport) | `0xd3f7a2a41074281907bbc2837d153a0d62cc4d57` |
+| Contract | Address | |
+|---|---|---|
+| `QuantumRandomOracle` | `0x477d0eb15c93c700a0f7e0cab402e591e79f9565` | kept from the first deployment |
+| `SLHDSAVerifier` | `0x37c7a49a5cdf94a056fe0ffb8eac898ff2981848` | FIPS 205 verifier |
+| `QuantumVaultFactory` | `0x4581b2a9b4ce0edb0175c04c6afcabbdb7508b3a` | vault v2 |
+| `QuantumComputeMarket` | `0xe2016e0fa5a4ddf598c1897e21e9bc3cc2536446` | with program registry |
+| `QuantumSwap` | `0xbbc34d03d966c13591a3b871812472dc2db03f08` |  |
+| `QuantumStream` | `0x0f015b4bd5d065d4bfccdcb7e4cf3e11fccea11b` |  |
+| `NodeRegistry` | `0x27c163ba95727ebe48d39735a9fefd04165092b0` | min stake 0.0001 ETH, 7-day unbonding |
+| `QuditInterference` | `0x6c379d37a0bc4c0eb5b3204e2571af7160b3a0f4` |  |
+| `QuantumComputeMarket` (v1, superseded) | `0x7be04bc1ad99637fad56d9a3540560d5bf43c608` |  |
+| `QuantumVaultFactory` (v1 Lamport, superseded) | `0xd3f7a2a41074281907bbc2837d153a0d62cc4d57` |  |
 
 Mainnet parameters:
 
