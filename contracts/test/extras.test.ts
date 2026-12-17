@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { keccak256, toHex, zeroAddress, type Address } from "viem";
 import { Chain, artifact, expectRevert, ALICE, BOB, CAROL, OWNER } from "./evm.ts";
 import { EntropyTree } from "../../shared/entropyTree.ts";
+import { deployBeacon, EVMNET, ROUNDS } from "./drand.ts";
 
 const ETH = 10n ** 18n;
 const Registry = artifact("NodeRegistry");
@@ -91,10 +92,11 @@ test("stream: ERC-20 stream fully withdrawable after end", async () => {
 test("interference NFT: mint pays the oracle fee; art is fixed by the quantum callback", async () => {
   const chain = await fresh();
   const FEE = 10n ** 14n;
-  const oracle = await chain.deploy(Oracle, [OWNER, FEE, 3600n, 10n ** 13n], OWNER);
-  await chain.send(oracle, Oracle.abi, "setProvider", [BOB, true], OWNER);
+  chain.timestamp = EVMNET.genesisTime + (9337227n - 2n) * EVMNET.period; // next drand round: 9337227
+  const beacon = await deployBeacon(chain);
+  const oracle = await chain.deploy(Oracle, [OWNER, beacon, FEE, 3600n, 10n ** 13n, 3], OWNER);
   const tree = new EntropyTree([keccak256(toHex("q0")), keccak256(toHex("q1"))]);
-  await chain.send(oracle, Oracle.abi, "commitBatch", [tree.root, 2, 0, "ibm:test"], BOB, 2n * 10n ** 13n);
+  await chain.send(oracle, Oracle.abi, "commitBatch", [tree.root, 2, 0, "ibm:test", "0x"], BOB, 2n * 10n ** 13n);
 
   const art = await chain.deploy(Art, [oracle], ALICE);
   await expectRevert(chain.send(art, Art.abi, "mint", [], CAROL, FEE - 1n), "BadValue");
@@ -104,7 +106,7 @@ test("interference NFT: mint pays the oracle fee; art is fixed by the quantum ca
   assert.equal(decode(await chain.read(art, Art.abi, "tokenURI", [tokenId])).attributes[0].value, "unobserved");
 
   const req = await chain.read(art, Art.abi, "requestOf", [tokenId]);
-  const f = await chain.send(oracle, Oracle.abi, "fulfill", [req, tree.entropy[0], tree.proof(0)], BOB);
+  const f = await chain.send(oracle, Oracle.abi, "fulfill", [req, 0, tree.entropy[0], tree.proof(0), ROUNDS["9337227"].sig], BOB);
   assert.ok(!f.logs.some((l) => l.eventName === "CallbackFailed"), "callback must fit the gas limit");
   const r = await chain.read(art, Art.abi, "randomnessOf", [tokenId]);
   assert.equal(r, await chain.read(oracle, Oracle.abi, "randomnessOf", [req]));

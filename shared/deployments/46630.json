@@ -1,16 +1,17 @@
 {
   "chainId": 46630,
-  "deployedAt": "2026-12-16T21:10:10.682Z",
+  "deployedAt": "2026-12-17T11:24:24.438Z",
   "deployer": "0xBb4e986D34c5f22Bce7124DF03DD1f7ff297aBdA",
   "fromBlock": "165822410",
-  "oracleFromBlock": "165711310",
-  "QuantumRandomOracle": "0x477d0eb15c93c700a0f7e0cab402e591e79f9565",
+  "oracleFromBlock": "166014933",
+  "QuantumRandomOracle": "0xf15a8a47e4e751ab5eeaacd6f064946263be0f5f",
+  "DrandBeacon": "0x4e2abfb4ad535a989b35ddda2aaf4f500a991c6d",
   "SLHDSAVerifier": "0x74816e8f666fb65acf5ee4390e1bca7b862a4a63",
   "QuantumVaultFactory": "0x9f859cd464e63e1efbea0c812ad69ffeca1ebe73",
   "QuantumComputeMarket": "0xf7127c5decc47e8d61b8668826c7811ce7387893",
   "QuantumSwap": "0xf84bd54b158ea3a24da461e34edc0e76a6e33b80",
   "QuantumStream": "0x2080619dbeed197d13e73f0f3ba57e1522d163ae",
   "NodeRegistry": "0x408d814dc6fc9901ff4b58acb6fbb47840bb3fc3",
-  "QuditInterference": "0x963dfd8d2c1d2ea33415552e39db7c784e5870b4",
+  "QuditInterference": "0x78713363fe6b804662d7fed7d7753189b27c0664",
   "QuditFaucet": "0x94bb04520cd8e00db4073fcb6dfc83cb4d4f5363"
 }

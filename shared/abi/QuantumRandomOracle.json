@@ -7,6 +7,11 @@
         "type": "address"
       },
       {
+        "internalType": "contract IRandomBeacon",
+        "name": "beacon_",
+        "type": "address"
+      },
+      {
         "internalType": "uint96",
         "name": "initialFee",
         "type": "uint96"
@@ -20,10 +25,20 @@
         "internalType": "uint96",
         "name": "initialMinBondPerSlot",
         "type": "uint96"
+      },
+      {
+        "internalType": "uint8",
+        "name": "initialMaxSources",
+        "type": "uint8"
       }
     ],
     "stateMutability": "nonpayable",
     "type": "constructor"
+  },
+  {
+    "inputs": [],
+    "name": "AlreadyRevealed",
+    "type": "error"
   },
   {
     "inputs": [],
@@ -38,6 +53,11 @@
   {
     "inputs": [],
     "name": "BadBond",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "BadParams",
     "type": "error"
   },
   {
@@ -62,12 +82,7 @@
   },
   {
     "inputs": [],
-    "name": "NotExpired",
-    "type": "error"
-  },
-  {
-    "inputs": [],
-    "name": "NotProvider",
+    "name": "NotReady",
     "type": "error"
   },
   {
@@ -156,6 +171,25 @@
       {
         "indexed": true,
         "internalType": "uint256",
+        "name": "batchId",
+        "type": "uint256"
+      },
+      {
+        "indexed": false,
+        "internalType": "bytes",
+        "name": "evidence",
+        "type": "bytes"
+      }
+    ],
+    "name": "BatchEvidence",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "uint256",
         "name": "requestId",
         "type": "uint256"
       },
@@ -167,6 +201,68 @@
       }
     ],
     "name": "CallbackFailed",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "uint256",
+        "name": "requestId",
+        "type": "uint256"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint8",
+        "name": "index",
+        "type": "uint8"
+      },
+      {
+        "indexed": true,
+        "internalType": "uint256",
+        "name": "batchId",
+        "type": "uint256"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint32",
+        "name": "slot",
+        "type": "uint32"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "provider",
+        "type": "address"
+      }
+    ],
+    "name": "DrawAssigned",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "uint256",
+        "name": "requestId",
+        "type": "uint256"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint8",
+        "name": "index",
+        "type": "uint8"
+      },
+      {
+        "indexed": false,
+        "internalType": "bytes32",
+        "name": "entropy",
+        "type": "bytes32"
+      }
+    ],
+    "name": "EntropyRevealed",
     "type": "event"
   },
   {
@@ -208,6 +304,12 @@
         "internalType": "uint96",
         "name": "minBondPerSlot",
         "type": "uint96"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint8",
+        "name": "maxSources",
+        "type": "uint8"
       }
     ],
     "name": "ParamsSet",
@@ -218,18 +320,24 @@
     "inputs": [
       {
         "indexed": true,
+        "internalType": "uint256",
+        "name": "requestId",
+        "type": "uint256"
+      },
+      {
+        "indexed": true,
         "internalType": "address",
         "name": "provider",
         "type": "address"
       },
       {
         "indexed": false,
-        "internalType": "bool",
-        "name": "allowed",
-        "type": "bool"
+        "internalType": "uint256",
+        "name": "amount",
+        "type": "uint256"
       }
     ],
-    "name": "ProviderSet",
+    "name": "ProviderSlashed",
     "type": "event"
   },
   {
@@ -250,13 +358,19 @@
       {
         "indexed": false,
         "internalType": "bytes32",
-        "name": "entropy",
+        "name": "beaconValue",
         "type": "bytes32"
       },
       {
         "indexed": false,
-        "internalType": "enum QuantumRandomOracle.Source",
-        "name": "source",
+        "internalType": "uint8",
+        "name": "revealed",
+        "type": "uint8"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint8",
+        "name": "sources",
         "type": "uint8"
       }
     ],
@@ -279,16 +393,16 @@
         "type": "address"
       },
       {
-        "indexed": true,
-        "internalType": "uint256",
-        "name": "batchId",
-        "type": "uint256"
+        "indexed": false,
+        "internalType": "uint64",
+        "name": "beaconRound",
+        "type": "uint64"
       },
       {
         "indexed": false,
-        "internalType": "uint32",
-        "name": "slot",
-        "type": "uint32"
+        "internalType": "uint8",
+        "name": "sources",
+        "type": "uint8"
       },
       {
         "indexed": false,
@@ -353,7 +467,52 @@
   },
   {
     "inputs": [],
+    "name": "MAX_SOURCES_LIMIT",
+    "outputs": [
+      {
+        "internalType": "uint8",
+        "name": "",
+        "type": "uint8"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "activeProviders",
+    "outputs": [
+      {
+        "internalType": "address[]",
+        "name": "",
+        "type": "address[]"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
     "name": "availableSlots",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "n",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "provider",
+        "type": "address"
+      }
+    ],
+    "name": "availableSlotsOf",
     "outputs": [
       {
         "internalType": "uint256",
@@ -397,6 +556,19 @@
     "type": "function"
   },
   {
+    "inputs": [],
+    "name": "beacon",
+    "outputs": [
+      {
+        "internalType": "contract IRandomBeacon",
+        "name": "",
+        "type": "address"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
     "inputs": [
       {
         "internalType": "bytes32",
@@ -417,6 +589,11 @@
         "internalType": "string",
         "name": "proofURI",
         "type": "string"
+      },
+      {
+        "internalType": "bytes",
+        "name": "evidence",
+        "type": "bytes"
       }
     ],
     "name": "commitBatch",
@@ -428,6 +605,40 @@
       }
     ],
     "stateMutability": "payable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "beaconValue",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "bytes32[]",
+        "name": "entropies",
+        "type": "bytes32[]"
+      },
+      {
+        "internalType": "bytes32",
+        "name": "userSeed",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "uint256",
+        "name": "requestId",
+        "type": "uint256"
+      }
+    ],
+    "name": "computeRandomness",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "randomness",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "view",
     "type": "function"
   },
   {
@@ -449,6 +660,24 @@
         "internalType": "uint256",
         "name": "requestId",
         "type": "uint256"
+      }
+    ],
+    "name": "finalize",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "requestId",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint8",
+        "name": "index",
+        "type": "uint8"
       },
       {
         "internalType": "bytes32",
@@ -459,6 +688,11 @@
         "internalType": "bytes32[]",
         "name": "proof",
         "type": "bytes32[]"
+      },
+      {
+        "internalType": "bytes",
+        "name": "beaconSignature",
+        "type": "bytes"
       }
     ],
     "name": "fulfill",
@@ -535,6 +769,47 @@
         "type": "uint256"
       }
     ],
+    "name": "getDraws",
+    "outputs": [
+      {
+        "components": [
+          {
+            "internalType": "uint32",
+            "name": "batchId",
+            "type": "uint32"
+          },
+          {
+            "internalType": "uint32",
+            "name": "slot",
+            "type": "uint32"
+          },
+          {
+            "internalType": "bool",
+            "name": "revealed",
+            "type": "bool"
+          },
+          {
+            "internalType": "bytes32",
+            "name": "entropy",
+            "type": "bytes32"
+          }
+        ],
+        "internalType": "struct QuantumRandomOracle.Draw[]",
+        "name": "",
+        "type": "tuple[]"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "requestId",
+        "type": "uint256"
+      }
+    ],
     "name": "getRequest",
     "outputs": [
       {
@@ -550,19 +825,24 @@
             "type": "uint64"
           },
           {
-            "internalType": "uint32",
-            "name": "batchId",
-            "type": "uint32"
-          },
-          {
-            "internalType": "uint32",
-            "name": "slot",
-            "type": "uint32"
+            "internalType": "uint64",
+            "name": "beaconRound",
+            "type": "uint64"
           },
           {
             "internalType": "uint32",
             "name": "callbackGasLimit",
             "type": "uint32"
+          },
+          {
+            "internalType": "uint8",
+            "name": "sources",
+            "type": "uint8"
+          },
+          {
+            "internalType": "uint8",
+            "name": "revealed",
+            "type": "uint8"
           },
           {
             "internalType": "uint96",
@@ -594,19 +874,13 @@
     "type": "function"
   },
   {
-    "inputs": [
-      {
-        "internalType": "address",
-        "name": "",
-        "type": "address"
-      }
-    ],
-    "name": "isProvider",
+    "inputs": [],
+    "name": "maxSources",
     "outputs": [
       {
-        "internalType": "bool",
+        "internalType": "uint8",
         "name": "",
-        "type": "bool"
+        "type": "uint8"
       }
     ],
     "stateMutability": "view",
@@ -627,25 +901,31 @@
   },
   {
     "inputs": [],
-    "name": "nextOpenBatch",
-    "outputs": [
-      {
-        "internalType": "uint256",
-        "name": "",
-        "type": "uint256"
-      }
-    ],
-    "stateMutability": "view",
-    "type": "function"
-  },
-  {
-    "inputs": [],
     "name": "owner",
     "outputs": [
       {
         "internalType": "address",
         "name": "",
         "type": "address"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "provider",
+        "type": "address"
+      }
+    ],
+    "name": "providerBatches",
+    "outputs": [
+      {
+        "internalType": "uint256[]",
+        "name": "",
+        "type": "uint256[]"
       }
     ],
     "stateMutability": "view",
@@ -668,19 +948,6 @@
       }
     ],
     "stateMutability": "view",
-    "type": "function"
-  },
-  {
-    "inputs": [
-      {
-        "internalType": "uint256",
-        "name": "requestId",
-        "type": "uint256"
-      }
-    ],
-    "name": "refundExpired",
-    "outputs": [],
-    "stateMutability": "nonpayable",
     "type": "function"
   },
   {
@@ -743,27 +1010,14 @@
         "internalType": "uint96",
         "name": "newMinBondPerSlot",
         "type": "uint96"
+      },
+      {
+        "internalType": "uint8",
+        "name": "newMaxSources",
+        "type": "uint8"
       }
     ],
     "name": "setParams",
-    "outputs": [],
-    "stateMutability": "nonpayable",
-    "type": "function"
-  },
-  {
-    "inputs": [
-      {
-        "internalType": "address",
-        "name": "provider",
-        "type": "address"
-      },
-      {
-        "internalType": "bool",
-        "name": "allowed",
-        "type": "bool"
-      }
-    ],
-    "name": "setProvider",
     "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"

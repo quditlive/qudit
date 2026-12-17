@@ -6,12 +6,15 @@
 // Bell results come from real hardware, so a few 01/10 outcomes are expected; the check is that 00+11 dominate.
 import fs from "node:fs";
 import path from "node:path";
+import { parseAbiItem } from "viem";
 import { createPublicClient, createWalletClient, decodeEventLog, defineChain, formatEther, http, keccak256, parseEther, toBytes, toHex, zeroAddress, type Abi, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { sha256 } from "viem";
 import { pkHash, signApproval, vaultDigest, recoveryMessage } from "../../shared/wots.ts";
 import { keygenFromSeed, sign as slhSign } from "../../shared/slhdsa.ts";
 import { finalRandomness } from "../../shared/entropyTree.ts";
+import { checkEvidence } from "../../shared/evidence.ts";
+import { fetchRound } from "../../shared/drand.ts";
 import { PRESETS, parseQasm, toQasm3 } from "../../shared/qsim.ts";
 
 const NETS = {
@@ -69,7 +72,13 @@ if (step("random")) {
 await waitFor("committed entropy", async () => ((await pub.readContract({ ...O, functionName: "availableSlots" })) as bigint) > 0n || undefined, 1800);
 const nb = Number(await pub.readContract({ ...O, functionName: "batchCount" }));
 const lastBatch: any = await pub.readContract({ ...O, functionName: "getBatch", args: [BigInt(nb - 1)] });
-ok(`batch #${nb - 1} committed: ${lastBatch.size} slots, source ${["QPU", "QRNG"][lastBatch.source]}, evidence ${lastBatch.proofURI}`);
+ok(`batch #${nb - 1} committed: ${lastBatch.size} slots, source ${["QPU", "QRNG"][lastBatch.source]}, ${lastBatch.proofURI}`);
+const evLogs = await pub.getLogs({ address: O.address, event: parseAbiItem("event BatchEvidence(uint256 indexed batchId, bytes evidence)"), args: { batchId: BigInt(nb - 1) }, fromBlock });
+if (evLogs.length) {
+  const chk = checkEvidence((evLogs[0] as any).args.evidence, lastBatch.root);
+  if (!chk.rootMatches) throw new Error("evidence does not rebuild the committed root");
+  ok(`batch #${nb - 1} evidence: ${chk.shots} samples on chain, XEB ${chk.xeb.toFixed(4)}, Merkle root rebuilt from samples`);
+}
 const fee = (await pub.readContract({ ...O, functionName: "fee" })) as bigint;
 const seed = toHex(crypto.getRandomValues(new Uint8Array(32)));
 const rr = await send(wal.writeContract({ ...O, functionName: "requestRandomness", args: [seed, 0], value: fee }));
@@ -78,9 +87,14 @@ const rnd = await waitFor("fulfil", async () => {
   const v = (await pub.readContract({ ...O, functionName: "randomnessOf", args: [reqId] })) as bigint;
   return v ? v : undefined;
 }, 300);
-const logs = await pub.getContractEvents({ ...O, eventName: "RandomnessFulfilled", args: { requestId: reqId }, fromBlock });
-const entropy = (logs[0] as any).args.entropy as Hex;
-if (finalRandomness(entropy, seed, reqId, BigInt(net.id), O.address) !== rnd) throw new Error("randomness mismatch");
+const req: any = await pub.readContract({ ...O, functionName: "getRequest", args: [reqId] });
+const draws: any[] = (await pub.readContract({ ...O, functionName: "getDraws", args: [reqId] })) as any[];
+const beaconValue = (await pub.readContract({ address: dep.DrandBeacon as Address, abi: abi("DrandBeacon"), functionName: "valueOf", args: [req.beaconRound] })) as Hex;
+const { value: drandValue } = await fetchRound(req.beaconRound);
+if (beaconValue !== drandValue) throw new Error("beacon value on chain differs from drand");
+const entropies = draws.filter((d) => d.revealed).map((d) => d.entropy as Hex);
+if (finalRandomness(beaconValue, entropies, seed, reqId, BigInt(net.id), O.address) !== rnd) throw new Error("randomness mismatch");
+ok(`request #${reqId}: ${entropies.length}/${draws.length} quantum source(s) + drand round ${req.beaconRound} verified on chain`);
 ok(`randomness #${reqId} fulfilled and verified off-chain: ${toHex(rnd).slice(0, 18)}…`);
 }
 

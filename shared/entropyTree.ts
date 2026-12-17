@@ -57,13 +57,17 @@ export function processProof(leaf: Hex, proof: readonly Hex[]): Hex {
   return h;
 }
 
-/** Final randomness exactly as QuantumRandomOracle.fulfill computes it. */
-export function finalRandomness(entropy: Hex, userSeed: Hex, requestId: bigint, chainId: bigint, oracle: `0x${string}`): bigint {
+/**
+ * Final randomness exactly as QuantumRandomOracle (v2) computes it:
+ * keccak256(abi.encode(beaconValue, entropies[], userSeed, requestId, chainId, oracle)), 0 mapped to 1.
+ * `entropies` are the revealed values in draw order; `beaconValue` is sha256 of the drand signature.
+ */
+export function finalRandomness(beaconValue: Hex, entropies: Hex[], userSeed: Hex, requestId: bigint, chainId: bigint, oracle: `0x${string}`): bigint {
   const r = BigInt(
     keccak256(
       encodeAbiParameters(
-        [{ type: "bytes32" }, { type: "bytes32" }, { type: "uint256" }, { type: "uint256" }, { type: "address" }],
-        [entropy, userSeed, requestId, chainId, oracle],
+        [{ type: "bytes32" }, { type: "bytes32[]" }, { type: "bytes32" }, { type: "uint256" }, { type: "uint256" }, { type: "address" }],
+        [beaconValue, entropies, userSeed, requestId, chainId, oracle],
       ),
     ),
   );

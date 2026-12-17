@@ -36,8 +36,11 @@ for (const key of Object.keys(out.sources)) sources[key] ??= { content: fs.readF
 const standardInput = JSON.stringify({ language: "Solidity", sources, settings: { ...settings, outputSelection: { "*": { "*": ["abi", "evm.bytecode", "evm.deployedBytecode", "metadata"] } } } });
 const compilerVersion = "v" + solc.version().replace(/\.Emscripten.*$/, "");
 
-// The oracle is kept across redeploys and was verified with its original source set.
+// NAMES=DrandBeacon,QuantumRandomOracle limits the run to those contracts.
+const only = process.env.NAMES ? new Set(process.env.NAMES.split(",")) : null;
 const targets = [
+  ["DrandBeacon", "contracts/random/DrandBeacon.sol"],
+  ["QuantumRandomOracle", "contracts/random/QuantumRandomOracle.sol"],
   ["SLHDSAVerifier", "contracts/pq/SLHDSAVerifier.sol"],
   ["QuantumVaultFactory", "contracts/vault/QuantumVaultFactory.sol"],
   ["QuantumComputeMarket", "contracts/compute/QuantumComputeMarket.sol"],
@@ -46,7 +49,7 @@ const targets = [
   ["NodeRegistry", "contracts/network/NodeRegistry.sol"],
   ["QuditInterference", "contracts/nft/QuditInterference.sol"],
   ["QuditFaucet", "contracts/network/QuditFaucet.sol"],
-].filter(([n]) => deployment[n]);
+].filter(([n]) => deployment[n] && (!only || only.has(n)));
 
 if (process.argv[3] === "sourcify") {
   const SRC = "https://sourcify.dev/server";

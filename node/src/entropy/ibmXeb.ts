@@ -4,8 +4,8 @@ import { keccak256, toBytes, toHex, type Hex } from "viem";
 import { parseQasm } from "../../../shared/qsim.ts";
 import { transpile, samplesToCounts, type Edge } from "../../../shared/transpile.ts";
 import { idealStats, logicalEdges, randomCircuit, xebAudit } from "../../../shared/xeb.ts";
-import { extract, toeplitzOutputBits, toeplitzRawBitsNeeded } from "../../../shared/toeplitz.ts";
-import { packSamples } from "./ibm.ts";
+import { toeplitzOutputBits, toeplitzRawBitsNeeded } from "../../../shared/toeplitz.ts";
+import { encodeEvidence, packSamples, valuesFromSamples, type XebEvidenceHeader } from "../../../shared/evidence.ts";
 import { Source, type EntropySource } from "./types.ts";
 import type { IbmClient } from "../ibm/client.ts";
 
@@ -25,8 +25,8 @@ export type IbmXebConfig = {
   qubits: number; // 12–16 recommended
   depth: number; // CZ cycles
   timeoutMs: number;
-  /** Latest block hash of the chain the batch is committed to. */
-  latestBlockHash: () => Promise<Hex>;
+  /** Latest block of the chain the batch is committed to. */
+  latestBlock: () => Promise<{ hash: Hex; number: bigint }>;
   minEntropyFactor?: number; // default 0.5
   securityBits?: number; // default 64 -> output 2^-64 close to uniform under the min-entropy estimate
   minXeb?: number; // reject a run whose XEB is not above this (default 0.02)
@@ -57,11 +57,7 @@ export function xebEvidence(t: XebTranscript): string {
 }
 const round = (x: number) => Math.round(x * 1e4) / 1e4;
 
-/** Split extractor output into 32-byte values. */
-export function toValues(out: Uint8Array, count: number): Hex[] {
-  if (out.length < count * 32) throw new Error(`need ${count * 32} extracted bytes, got ${out.length}`);
-  return Array.from({ length: count }, (_, i) => toHex(out.subarray(i * 32, i * 32 + 32)));
-}
+export { toValues } from "../../../shared/evidence.ts";
 
 /**
  * Plan the circuit for a device: probe the transpiler's layout (best connected low-error region),
@@ -90,10 +86,11 @@ export function ibmXebEntropy(client: IbmClient, cfg: IbmXebConfig): EntropySour
     name: "ibm-qpu-xeb",
     async fetch(count) {
       const n = cfg.qubits;
-      const seed = await cfg.latestBlockHash();
+      const seedBlock = await cfg.latestBlock();
+      const seed = seedBlock.hash;
       const { name: backend, queue } = await client.pickBackend(n);
       const dev = await client.device(backend);
-      const { qasm, isa } = planXebCircuit(seed, n, cfg.depth, dev);
+      const { qasm, isa, edges } = planXebCircuit(seed, n, cfg.depth, dev);
       const stats = idealStats(qasm);
       const h = minEntropyPerBit(stats.idealMinEntropy, n, factor);
       const outBits = count * 256;
@@ -110,8 +107,27 @@ export function ibmXebEntropy(client: IbmClient, cfg: IbmXebConfig): EntropySour
       const raw = packSamples(samples, n);
       const rawBits = raw.length * 8;
       if (toeplitzOutputBits(rawBits, h, sec) < outBits) throw new Error(`only ${rawBits} raw bits from ${samples.length} shots; not enough for ${outBits} output bits`);
-      const extractorSeed = await cfg.latestBlockHash();
-      const values = toValues(extract(raw, outBits, extractorSeed), count);
+      const extractorBlock = await cfg.latestBlock();
+      const extractorSeed = extractorBlock.hash;
+      const header: XebEvidenceHeader = {
+        v: 1,
+        kind: "ibm-xeb",
+        backend,
+        jobId,
+        seed,
+        seedBlock: seedBlock.number.toString(),
+        extractorSeed,
+        extractorSeedBlock: extractorBlock.number.toString(),
+        numQubits: n,
+        depth: cfg.depth,
+        edges,
+        physicalQubits: isa.layout,
+        hMinPerBit: h,
+        outBits,
+        count,
+        shots: samples.length,
+      };
+      const values = valuesFromSamples(header, samples);
 
       const transcript: XebTranscript = {
         backend,
@@ -136,7 +152,8 @@ export function ibmXebEntropy(client: IbmClient, cfg: IbmXebConfig): EntropySour
       }
       console.log(`[ibm-xeb] job ${jobId}: XEB ${audit.xeb.toFixed(4)} (ideal device ${audit.idealXeb.toFixed(3)}), ${rawBits} raw bits -> ${outBits} via Toeplitz`);
       if (!(audit.xeb > minXeb)) throw new Error(`IBM job ${jobId}: XEB ${audit.xeb.toFixed(4)} not above ${minXeb}; refusing the batch`);
-      return { values, source: Source.QPU, evidence: xebEvidence(transcript), rawBits, transcript };
+      // Short pointer in proofURI; the full samples go on chain as evidence bytes in the commit transaction.
+      return { values, source: Source.QPU, evidence: `ibm-xeb:${backend}:job/${jobId}`, evidenceData: encodeEvidence(header, samples), rawBits, transcript };
     },
   };
 }

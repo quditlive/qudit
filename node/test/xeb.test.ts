@@ -8,6 +8,7 @@ import type { Edge } from "../../shared/transpile.ts";
 import { seededRandom } from "../../shared/xeb.ts";
 import { ibmXebEntropy, minEntropyPerBit, planXebCircuit, toValues, xebEvidence } from "../src/entropy/ibmXeb.ts";
 import { EntropyTree } from "../../shared/entropyTree.ts";
+import { checkEvidence, decodeEvidence } from "../../shared/evidence.ts";
 
 // heavy-hex-like fragment: 12-ring + bridge qubit, with readout errors that make one side preferable
 const EDGES: Edge[] = [...Array.from({ length: 12 }, (_, i) => [i, (i + 1) % 12] as Edge), [3, 12]];
@@ -47,7 +48,7 @@ function fakeClient(mode: "ideal" | "uniform") {
 }
 
 let block = 0;
-const latestBlockHash = async () => keccak256(toBytes(`block ${block++}`)) as Hex;
+const latestBlock = async () => ({ hash: keccak256(toBytes(`block ${block}`)) as Hex, number: BigInt(block++) });
 
 test("planXebCircuit lays the random circuit on a low-error connected region without SWAPs", () => {
   const seed = keccak256(toBytes("seed")) as Hex;
@@ -60,7 +61,7 @@ test("planXebCircuit lays the random circuit on a low-error connected region wit
 
 test("ibm-xeb fetch: ideal device -> XEB ≈ ideal, Toeplitz output, transcript in evidence", async () => {
   const fake = fakeClient("ideal");
-  const src = ibmXebEntropy(fake.client as any, { qubits: 10, depth: 10, timeoutMs: 1000, latestBlockHash });
+  const src = ibmXebEntropy(fake.client as any, { qubits: 10, depth: 10, timeoutMs: 1000, latestBlock });
   const b = await src.fetch(4);
   assert.equal(b.values.length, 4);
   for (const v of b.values) assert.match(v, /^0x[0-9a-f]{64}$/);
@@ -74,15 +75,24 @@ test("ibm-xeb fetch: ideal device -> XEB ≈ ideal, Toeplitz output, transcript 
   assert.notEqual(t.seed, t.extractorSeed);
   assert.ok(Math.abs(t.xeb - t.idealXeb) < 0.25, `xeb ${t.xeb} vs ideal ${t.idealXeb}`);
   assert.ok(t.xeb > 0.5);
-  assert.ok(b.evidence.startsWith("ibm-xeb:{"));
-  assert.ok(b.evidence.length < 700, `evidence ${b.evidence.length} chars`);
-  const parsed = JSON.parse(b.evidence.slice("ibm-xeb:".length));
-  assert.equal(parsed.jobId, "test-job-1");
-  assert.equal(parsed.rawBits, b.rawBits);
+  assert.equal(b.evidence, "ibm-xeb:fake_test_device:job/test-job-1");
+  // The on-chain evidence alone reproduces the XEB score and the committed Merkle root.
+  const root = new EntropyTree(b.values).root;
+  const chk = checkEvidence(b.evidenceData!, root);
+  assert.ok(chk.rootMatches);
+  assert.equal(chk.header.jobId, "test-job-1");
+  assert.equal(chk.shots, t.shots);
+  assert.ok(Math.abs(chk.xeb - t.xeb) < 1e-9, `${chk.xeb} vs ${t.xeb}`);
+  assert.equal(chk.header.seedBlock, "0");
+  assert.equal(chk.header.extractorSeedBlock, "1");
+  // Any change to one sample breaks the root.
+  const { header, samples } = decodeEvidence(b.evidenceData!);
+  assert.equal(samples.length, header.shots);
+  assert.equal(checkEvidence(b.evidenceData!, ("0x" + "00".repeat(32)) as Hex).rootMatches, false);
 });
 
 test("ibm-xeb refuses a batch whose samples show no XEB signal", async () => {
-  const src = ibmXebEntropy(fakeClient("uniform").client as any, { qubits: 10, depth: 10, timeoutMs: 1000, latestBlockHash, minXeb: 0.1 });
+  const src = ibmXebEntropy(fakeClient("uniform").client as any, { qubits: 10, depth: 10, timeoutMs: 1000, latestBlock, minXeb: 0.1 });
   await assert.rejects(src.fetch(2), /XEB .* not above 0\.1/);
 });
 

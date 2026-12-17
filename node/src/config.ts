@@ -68,7 +68,7 @@ export function loadConfig() {
           timeoutMs: Number(env("IBM_TIMEOUT_SECONDS", "900")) * 1000,
           minEntropyFactor: Number(env("IBM_XEB_MIN_ENTROPY_FACTOR", "0.5")),
           minXeb: Number(env("IBM_XEB_MIN_SCORE", "0.02")),
-          latestBlockHash: async () => (await pub.getBlock({ blockTag: "latest" })).hash,
+          latestBlock: async () => { const b = await pub.getBlock({ blockTag: "latest" }); return { hash: b.hash, number: b.number }; },
           auditDir: path.join(root, "data", String(net.id), "xeb"),
         }),
       );

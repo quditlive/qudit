@@ -17,20 +17,8 @@ export function hadamardCircuit(physicals: number[]): string {
 }
 
 /** Pack per-shot samples (hex strings of n bits, bit i = c[i]) into a byte stream. */
-export function packSamples(samples: string[], n: number): Uint8Array {
-  const bits: number[] = [];
-  for (const s of samples) {
-    const v = BigInt(s);
-    for (let i = 0; i < n; i++) bits.push(Number((v >> BigInt(i)) & 1n));
-  }
-  const out = new Uint8Array(Math.floor(bits.length / 8));
-  for (let i = 0; i < out.length; i++) {
-    let b = 0;
-    for (let k = 0; k < 8; k++) b = (b << 1) | bits[i * 8 + k];
-    out[i] = b;
-  }
-  return out;
-}
+export { packSamples } from "../../../shared/evidence.ts";
+import { packSamples } from "../../../shared/evidence.ts";
 
 export function ibmEntropy(client: IbmClient, cfg: IbmEntropyConfig): EntropySource {
   return {

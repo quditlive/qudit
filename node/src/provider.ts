@@ -1,13 +1,17 @@
-// Entropy provider loop for QuantumRandomOracle.
-//  1. Keep enough committed slots: fetch quantum entropy, save it to disk, then commit its Merkle root.
-//  2. Reveal the committed value for every request assigned to one of our batches.
+// Entropy provider loop for QuantumRandomOracle v2.
+//  1. Keep enough committed slots: fetch quantum entropy, save it to disk, then commit its Merkle root
+//     (with the full XEB evidence for ibm-xeb batches).
+//  2. Reveal our committed value for every draw assigned to one of our batches, passing the drand round
+//     signature so the reveal can finalise the request in the same transaction.
+//  3. Keeper duty: finalise any request past its timeout, so withholding providers get slashed.
 import fs from "node:fs";
 import path from "node:path";
 import { decodeEventLog, type Hex } from "viem";
+import { fetchRound, roundTime } from "../../shared/drand.ts";
 import { EntropyTree } from "../../shared/entropyTree.ts";
 import type { Config } from "./config.ts";
 
-type SavedBatch = { root: Hex; entropy: Hex[]; source: number; evidence: string; batchId?: number; createdAt: string };
+type SavedBatch = { root: Hex; entropy: Hex[]; source: number; evidence: string; evidenceData?: Hex; batchId?: number; createdAt: string };
 
 export class Provider {
   private cfg: Config;
@@ -30,8 +34,18 @@ export class Provider {
 
   /** Reload batches we committed earlier so we can keep revealing after a restart. */
   async init() {
-    const ok = await this.cfg.pub.readContract({ ...this.oracle, functionName: "isProvider", args: [this.cfg.account.address] });
-    if (!ok) throw new Error(`${this.cfg.account.address} is not an allowlisted provider on the oracle`);
+    // A new oracle deployment starts from scratch: archive batches committed to the previous one.
+    const marker = path.join(this.cfg.dataDir, "provider-oracle.txt");
+    const oracleAddr = this.cfg.deployment.QuantumRandomOracle.toLowerCase();
+    const prev = fs.existsSync(marker) ? fs.readFileSync(marker, "utf8").trim() : undefined;
+    const batchDir = path.join(this.cfg.dataDir, "batches");
+    if (prev !== oracleAddr) {
+      if (fs.existsSync(batchDir) && fs.readdirSync(batchDir).length > 0) fs.renameSync(batchDir, path.join(this.cfg.dataDir, `batches-${prev ?? "v1"}`));
+      fs.rmSync(path.join(this.cfg.dataDir, "provider-cursor.txt"), { force: true });
+      fs.writeFileSync(marker, oracleAddr);
+      console.log(`[provider] oracle ${oracleAddr}: starting fresh${prev ? ` (previous batches archived)` : ""}`);
+    }
+    fs.mkdirSync(batchDir, { recursive: true });
     for (const f of fs.readdirSync(path.join(this.cfg.dataDir, "batches"))) {
       const b: SavedBatch = JSON.parse(fs.readFileSync(this.file(f), "utf8"));
       if (b.batchId === undefined) await this.resolvePendingCommit(b, f);
@@ -69,13 +83,13 @@ export class Provider {
     if (this.refilling) return;
     this.refilling = true;
     try {
-      const free = (await this.cfg.pub.readContract({ ...this.oracle, functionName: "availableSlots" })) as bigint;
+      const free = (await this.cfg.pub.readContract({ ...this.oracle, functionName: "availableSlotsOf", args: [this.cfg.account.address] })) as bigint;
       if (free >= BigInt(this.cfg.lowWater)) return;
       const size = this.cfg.batchSize;
       console.log(`[provider] ${free} free slots, fetching ${size} values from ${this.cfg.source.name}...`);
       const batch = await this.cfg.source.fetch(size);
       const tree = new EntropyTree(batch.values);
-      const saved: SavedBatch = { root: tree.root, entropy: batch.values, source: batch.source, evidence: batch.evidence, createdAt: new Date().toISOString() };
+      const saved: SavedBatch = { root: tree.root, entropy: batch.values, source: batch.source, evidence: batch.evidence, evidenceData: batch.evidenceData, createdAt: new Date().toISOString() };
       // Persist BEFORE committing: losing the leaves after commit would mean slashing.
       const fname = `${tree.root}.json`;
       fs.writeFileSync(this.file(fname), JSON.stringify(saved, null, 2));
@@ -84,7 +98,7 @@ export class Provider {
       const hash = await this.cfg.wallet.writeContract({
         ...this.oracle,
         functionName: "commitBatch",
-        args: [tree.root, size, batch.source, batch.evidence],
+        args: [tree.root, size, batch.source, batch.evidence, batch.evidenceData ?? "0x"],
         value: minBond * BigInt(size),
         chain: this.cfg.chain,
         account: this.cfg.account,
@@ -107,26 +121,38 @@ export class Provider {
 
   private async fulfilPending() {
     const count = (await this.cfg.pub.readContract({ ...this.oracle, functionName: "requestCount" })) as bigint;
+    const timeout = (await this.cfg.pub.readContract({ ...this.oracle, functionName: "timeout" })) as bigint;
+    const now = Math.floor(Date.now() / 1000);
     let firstOpen: bigint | undefined;
     for (let id = this.cursor; id < count; id++) {
       const req: any = await this.cfg.pub.readContract({ ...this.oracle, functionName: "getRequest", args: [id] });
       if (req.settled) continue;
-      const tree = this.trees.get(Number(req.batchId));
-      if (!tree) continue; // someone else's batch
+      if (firstOpen === undefined) firstOpen = id;
+      const draws: any[] = (await this.cfg.pub.readContract({ ...this.oracle, functionName: "getDraws", args: [id] })) as any[];
+      const mine = draws.map((d, i) => ({ d, i })).filter(({ d }) => !d.revealed && this.trees.has(Number(d.batchId)));
       try {
-        const hash = await this.cfg.wallet.writeContract({
-          ...this.oracle,
-          functionName: "fulfill",
-          args: [id, tree.entropy[req.slot], tree.proof(req.slot)],
-          chain: this.cfg.chain,
-          account: this.cfg.account,
-        });
-        const r = await this.cfg.pub.waitForTransactionReceipt({ hash });
-        console.log(`[provider] fulfilled request #${id} (batch ${req.batchId} slot ${req.slot}) ${r.status} ${hash}`);
-        if (r.status !== "success" && firstOpen === undefined) firstOpen = id;
+        if (mine.length > 0) {
+          if (now < roundTime(req.beaconRound)) continue; // drand round not published yet; next tick
+          const { signature } = await fetchRound(req.beaconRound);
+          for (const { d, i } of mine) {
+            const tree = this.trees.get(Number(d.batchId))!;
+            const hash = await this.cfg.wallet.writeContract({
+              ...this.oracle,
+              functionName: "fulfill",
+              args: [id, i, tree.entropy[d.slot], tree.proof(d.slot), signature],
+              chain: this.cfg.chain,
+              account: this.cfg.account,
+            });
+            const r = await this.cfg.pub.waitForTransactionReceipt({ hash });
+            console.log(`[provider] revealed request #${id} draw ${i} (batch ${d.batchId} slot ${d.slot}, drand round ${req.beaconRound}) ${r.status} ${hash}`);
+          }
+        } else if (BigInt(now) >= BigInt(req.requestedAt) + timeout) {
+          const hash = await this.cfg.wallet.writeContract({ ...this.oracle, functionName: "finalize", args: [id], chain: this.cfg.chain, account: this.cfg.account });
+          const r = await this.cfg.pub.waitForTransactionReceipt({ hash });
+          console.log(`[provider] finalised expired request #${id} ${r.status} ${hash}`);
+        }
       } catch (e: any) {
-        console.error(`[provider] fulfil #${id} failed: ${e.shortMessage ?? e.message}`);
-        if (firstOpen === undefined) firstOpen = id;
+        console.error(`[provider] request #${id} failed: ${e.shortMessage ?? e.message}`);
       }
     }
     this.cursor = firstOpen ?? count;

@@ -1,15 +1,16 @@
 {
   "chainId": 4663,
-  "deployedAt": "2026-12-17T07:26:01.620Z",
+  "deployedAt": "2026-12-17T11:26:31.811Z",
   "deployer": "0xBb4e986D34c5f22Bce7124DF03DD1f7ff297aBdA",
   "fromBlock": "140139568",
-  "oracleFromBlock": "139576522",
-  "QuantumRandomOracle": "0x477d0eb15c93c700a0f7e0cab402e591e79f9565",
+  "oracleFromBlock": "140270871",
+  "QuantumRandomOracle": "0xa9e6896ec17ef70580c5a393e57c3a26087e1ca9",
+  "DrandBeacon": "0xeec8fc485d71624eb2685196a89e2e0c689ac592",
   "SLHDSAVerifier": "0x37c7a49a5cdf94a056fe0ffb8eac898ff2981848",
   "QuantumVaultFactory": "0x4581b2a9b4ce0edb0175c04c6afcabbdb7508b3a",
   "QuantumComputeMarket": "0xe2016e0fa5a4ddf598c1897e21e9bc3cc2536446",
   "QuantumSwap": "0xbbc34d03d966c13591a3b871812472dc2db03f08",
   "QuantumStream": "0x0f015b4bd5d065d4bfccdcb7e4cf3e11fccea11b",
   "NodeRegistry": "0x27c163ba95727ebe48d39735a9fefd04165092b0",
-  "QuditInterference": "0x6c379d37a0bc4c0eb5b3204e2571af7160b3a0f4"
+  "QuditInterference": "0x1a713dea5532e9878723c1522ed1ad322c743b65"
 }
