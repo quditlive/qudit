@@ -1,4 +1,4 @@
-import { decodeEventLog, type Abi, type Address, type Hex, type PublicClient } from "viem";
+import { decodeEventLog, toEventSelector, type Abi, type AbiEvent, type Address, type Hex, type PublicClient } from "viem";
 import { ABI, oracleFromBlock, type Deployment } from "./contracts";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -70,7 +70,7 @@ export async function getLogsChunked(
 
 // ------------------------------------------------------------------ Qudit event sources
 
-export const MODULES = ["Oracle", "Compute", "Vaults", "Swap", "Streams", "Registry", "Art", "Faucet"] as const;
+export const MODULES = ["Oracle", "Beacon", "Compute", "Vaults", "Swap", "Streams", "Registry", "Art", "Faucet"] as const;
 export type Module = (typeof MODULES)[number];
 
 export type Source = { module: Module; label: string; address: Address; abi: Abi };
@@ -79,6 +79,8 @@ export type Source = { module: Module; label: string; address: Address; abi: Abi
 export function quditSources(d: Deployment): Source[] {
   const list: [Module, string, Address | undefined, Abi][] = [
     ["Oracle", "Randomness oracle", d.QuantumRandomOracle, ABI.oracle],
+    // drand rounds verified on chain; the oracle reads them to finalise requests.
+    ["Beacon", "drand beacon", d.DrandBeacon, ABI.beacon],
     ["Compute", "Compute market", d.QuantumComputeMarket, ABI.market],
     ["Vaults", "Vault factory", d.QuantumVaultFactory, ABI.factory],
     ["Swap", "Quantum swap", d.QuantumSwap, ABI.swap],
@@ -139,3 +141,28 @@ export function decodeQuditLogs(sources: Source[], logs: { address: string; data
 
 /** Newest first. */
 export const byNewest = (a: QLog, b: QLog) => (a.block === b.block ? b.logIndex - a.logIndex : a.block > b.block ? -1 : 1);
+
+/**
+ * Events that carry large payloads (BatchEvidence holds the full IBM XEB sample transcript, often
+ * several KB). Bulk feeds leave them out; pages that need one fetch it for a single id.
+ */
+export const HEAVY_EVENTS = new Set(["BatchEvidence"]);
+
+/**
+ * Every event declared by the given sources' ABIs except `exclude`, deduplicated by selector.
+ * Pass as `events` to getLogs so the RPC filters on topic0 and never sends the excluded payloads.
+ * Note: logs whose selector is not in any current ABI are filtered out by the RPC too.
+ */
+export function feedEvents(sources: Source[], exclude: Set<string> = HEAVY_EVENTS): AbiEvent[] {
+  const seen = new Set<string>();
+  const out: AbiEvent[] = [];
+  for (const s of sources)
+    for (const item of s.abi) {
+      if (item.type !== "event" || exclude.has(item.name)) continue;
+      const sel = toEventSelector(item);
+      if (seen.has(sel)) continue;
+      seen.add(sel);
+      out.push(item);
+    }
+  return out;
+}

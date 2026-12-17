@@ -12,6 +12,8 @@ type Params = {
   fee: bigint;
   timeout: bigint;
   minBond: bigint;
+  maxSources: number;
+  beacon: Address;
   arbiter: Address;
   bondBps: number;
   feeBps: number;
@@ -41,7 +43,9 @@ type NodeInfo = {
   meta: Meta;
 };
 type RegParams = { minStake: bigint; unbondingDelay: bigint; owner: Address; count: bigint };
-type Score = { batches: number; slots: number; fulfilled: number; claimed: number; completed: number };
+type Score = { batches: number; slots: number; draws: number; reveals: number; slashes: number; slashed: bigint; claimed: number; completed: number };
+/** An oracle entropy provider: anyone who has committed a batch. */
+type Provider = { address: Address; active: boolean; batches: number; free?: bigint };
 
 const HOUR = 3600n;
 const nowS = () => BigInt(Math.floor(Date.now() / 1000));
@@ -111,6 +115,7 @@ function Roles({ roles }: { roles: number }) {
 
 const CONTRACT_KEYS: [keyof Deployment, string][] = [
   ["QuantumRandomOracle", "Randomness oracle"],
+  ["DrandBeacon", "drand beacon (BLS verified)"],
   ["QuantumComputeMarket", "Compute market"],
   ["QuantumVaultFactory", "Vault factory"],
   ["SLHDSAVerifier", "SLH-DSA verifier"],
@@ -125,7 +130,10 @@ const CONTRACT_KEYS: [keyof Deployment, string][] = [
 export function Network() {
   const { deployment, publicClient, chain, account, getWalletClient } = useWallet();
   const [p, setP] = useState<Params>();
-  const [providers, setProviders] = useState<Address[]>([]);
+  const [pErr, setPErr] = useState("");
+  const [pTick, setPTick] = useState(0);
+  const [providers, setProviders] = useState<Provider[]>();
+  const [scoreTick, setScoreTick] = useState(0);
   const [owed, setOwed] = useState<bigint>();
   const [tx, setTx] = useState<TxState>({ status: "idle" });
   const [reg, setReg] = useState<RegParams>();
@@ -141,6 +149,8 @@ export function Network() {
   useEffect(() => {
     if (!deployment) return;
     setP(undefined);
+    setPErr("");
+    let stop = false;
     const o = { address: deployment.QuantumRandomOracle, abi: ABI.oracle } as const;
     const m = { address: deployment.QuantumComputeMarket, abi: ABI.market } as const;
     Promise.all([
@@ -148,17 +158,23 @@ export function Network() {
       publicClient.readContract({ ...o, functionName: "fee" }),
       publicClient.readContract({ ...o, functionName: "timeout" }),
       publicClient.readContract({ ...o, functionName: "minBondPerSlot" }),
+      publicClient.readContract({ ...o, functionName: "maxSources" }),
+      publicClient.readContract({ ...o, functionName: "beacon" }),
       publicClient.readContract({ ...m, functionName: "arbiter" }),
       publicClient.readContract({ ...m, functionName: "bondBps" }),
       publicClient.readContract({ ...m, functionName: "protocolFeeBps" }),
       publicClient.readContract({ ...m, functionName: "challengeWindow" }),
     ])
       .then((r: any[]) => {
-        const [owner, fee, timeout, minBond, arbiter, bondBps, feeBps, window] = r;
-        setP({ owner, fee, timeout, minBond, arbiter, bondBps, feeBps, window });
+        if (stop) return;
+        const [owner, fee, timeout, minBond, maxSources, beacon, arbiter, bondBps, feeBps, window] = r;
+        setP({ owner, fee, timeout, minBond, maxSources: Number(maxSources), beacon, arbiter, bondBps, feeBps, window });
       })
-      .catch(() => {});
-  }, [deployment, publicClient]);
+      .catch((e) => !stop && setPErr(errMsg(e)));
+    return () => {
+      stop = true;
+    };
+  }, [deployment, publicClient, pTick]);
 
   // Node registry.
   const loadRegistry = useCallback(async () => {
@@ -204,47 +220,72 @@ export function Network() {
     if (!deployment) return;
     let stop = false;
     setScores(undefined);
+    setProviders(undefined);
     setScoreErr("");
     (async () => {
-      const oracleEvents = ["ProviderSet", "BatchCommitted", "RandomnessRequested", "RandomnessFulfilled"].map((name) => getAbiItem({ abi: ABI.oracle, name }));
+      // BatchEvidence is left out on purpose: it carries the full XEB transcript.
+      const oracleEvents = ["BatchCommitted", "DrawAssigned", "EntropyRevealed", "ProviderSlashed"].map((name) => getAbiItem({ abi: ABI.oracle, name }));
       const marketEvents = ["JobClaimed", "JobCompleted"].map((name) => getAbiItem({ abi: ABI.market, name }));
+      const oracle = deployment.QuantumRandomOracle;
       const head = await publicClient.getBlockNumber();
-      const oLogs = await getLogsChunked(publicClient, { address: deployment.QuantumRandomOracle, events: oracleEvents }, oracleFromBlock(deployment), head);
-      const mLogs = await getLogsChunked(publicClient, { address: deployment.QuantumComputeMarket, events: marketEvents }, BigInt(deployment.fromBlock), head);
+      const [oLogs, mLogs, active] = await Promise.all([
+        getLogsChunked(publicClient, { address: oracle, events: oracleEvents }, oracleFromBlock(deployment), head),
+        getLogsChunked(publicClient, { address: deployment.QuantumComputeMarket, events: marketEvents }, BigInt(deployment.fromBlock), head),
+        publicClient.readContract({ address: oracle, abi: ABI.oracle, functionName: "activeProviders" }) as Promise<Address[]>,
+      ]);
       if (stop) return;
       const s: Record<string, Score> = {};
-      const at = (a: string) => (s[a.toLowerCase()] ??= { batches: 0, slots: 0, fulfilled: 0, claimed: 0, completed: 0 });
-      const allowed = new Map<string, boolean>();
-      const batchProvider = new Map<string, string>();
-      const reqBatch = new Map<string, string>();
-      const fulfilled: string[] = [];
+      const at = (a: string) => (s[a.toLowerCase()] ??= { batches: 0, slots: 0, draws: 0, reveals: 0, slashes: 0, slashed: 0n, claimed: 0, completed: 0 });
+      const committed = new Map<string, Address>(); // lowercase -> checksummed, in first-commit order
+      // EntropyRevealed has no provider topic; the DrawAssigned of the same (requestId, index) names it.
+      const drawProvider = new Map<string, string>();
+      const revealed: string[] = [];
       for (const l of oLogs) {
         const a = l.args;
-        if (l.eventName === "ProviderSet") allowed.set(a.provider, a.allowed);
-        else if (l.eventName === "BatchCommitted") {
-          batchProvider.set(String(a.batchId), a.provider);
+        if (l.eventName === "BatchCommitted") {
+          if (!committed.has(a.provider.toLowerCase())) committed.set(a.provider.toLowerCase(), a.provider);
           const x = at(a.provider);
           x.batches++;
           x.slots += Number(a.size);
-        } else if (l.eventName === "RandomnessRequested") reqBatch.set(String(a.requestId), String(a.batchId));
-        else if (l.eventName === "RandomnessFulfilled") fulfilled.push(String(a.requestId));
+        } else if (l.eventName === "DrawAssigned") {
+          drawProvider.set(`${a.requestId}:${a.index}`, a.provider);
+          at(a.provider).draws++;
+        } else if (l.eventName === "EntropyRevealed") revealed.push(`${a.requestId}:${a.index}`);
+        else if (l.eventName === "ProviderSlashed") {
+          const x = at(a.provider);
+          x.slashes++;
+          x.slashed += a.amount as bigint;
+        }
       }
-      for (const id of fulfilled) {
-        const b = reqBatch.get(id);
-        const prov = b !== undefined ? batchProvider.get(b) : undefined;
-        if (prov) at(prov).fulfilled++;
+      for (const k of revealed) {
+        const prov = drawProvider.get(k);
+        if (prov) at(prov).reveals++;
       }
       for (const l of mLogs) {
         if (l.eventName === "JobClaimed") at(l.args.solver).claimed++;
         else if (l.eventName === "JobCompleted") at(l.args.paidTo).completed++;
       }
-      setProviders([...allowed].filter(([, v]) => v).map(([k]) => k as Address));
+      const activeSet = new Set(active.map((a) => a.toLowerCase()));
+      for (const a of active) if (!committed.has(a.toLowerCase())) committed.set(a.toLowerCase(), a);
+      const list: Provider[] = [...committed.values()].map((address) => ({ address, active: activeSet.has(address.toLowerCase()), batches: s[address.toLowerCase()]?.batches ?? 0 }));
+      // Free slots per active provider (a view call each; inactive ones have none by definition).
+      const free = await Promise.all(
+        list.map((x) =>
+          x.active
+            ? (publicClient.readContract({ address: oracle, abi: ABI.oracle, functionName: "availableSlotsOf", args: [x.address] }) as Promise<bigint>).catch(() => undefined)
+            : Promise.resolve(0n),
+        ),
+      );
+      if (stop) return;
+      list.forEach((x, i) => (x.free = free[i]));
+      list.sort((a, b) => Number(b.active) - Number(a.active) || b.batches - a.batches);
+      setProviders(list);
       setScores(s);
     })().catch((e) => !stop && setScoreErr(errMsg(e)));
     return () => {
       stop = true;
     };
-  }, [deployment, publicClient]);
+  }, [deployment, publicClient, scoreTick]);
 
   useEffect(() => {
     if (!deployment || !account) return setOwed(undefined);
@@ -279,7 +320,7 @@ export function Network() {
     () =>
       Object.entries(scores ?? {})
         .map(([addr, s]) => ({ addr, ...s }))
-        .sort((a, b) => b.fulfilled + b.completed - (a.fulfilled + a.completed) || b.batches - a.batches || b.claimed - a.claimed),
+        .sort((a, b) => b.reveals + b.completed - (a.reveals + a.completed) || b.batches - a.batches || b.claimed - a.claimed),
     [scores],
   );
 
@@ -289,8 +330,9 @@ export function Network() {
   return (
     <div>
       <PageHead kicker="Network" title="Nodes, providers and contracts">
-        Qudit nodes commit quantum entropy for the randomness oracle, run circuits posted to the compute market and relay transactions. Operators
-        register with a stake, publish which hardware they reach and send heartbeats. Everything on this page is read from the chain.
+        Qudit nodes commit quantum entropy for the randomness oracle, run circuits posted to the compute market and relay transactions. Anyone can
+        be an entropy provider by committing a bonded batch; registering a node with a stake, hardware list and heartbeats is optional. Everything
+        on this page is read from the chain.
       </PageHead>
       {!deployment ? (
         <NotDeployed />
@@ -298,12 +340,16 @@ export function Network() {
         <div className="space-y-5">
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <Stat label="Registered nodes" value={registry ? (reg ? String(reg.count) : "—") : "n/a"} sub={registry ? `${live} with heartbeat < 1h` : "registry not deployed here"} />
-            <Stat label="Entropy providers" value={scores ? providers.length : "—"} sub="allowlisted on the oracle" />
-            <Stat label="Solver bond" value={p ? `${p.bondBps / 100}%` : "—"} sub="of the job reward" />
-            <Stat label="Challenge window" value={p ? `${Number(p.window) / 60} min` : "—"} />
+            <Stat
+              label="Entropy providers"
+              value={providers ? providers.length : "—"}
+              sub={providers ? `permissionless · ${providers.filter((x) => x.active).length} with free slots` : scoreErr ? "could not read events" : "scanning events…"}
+            />
+            <Stat label="Sources per request" value={p ? `up to ${p.maxSources}` : "—"} sub="providers + a drand round" />
+            <Stat label="Provider bond" value={p ? `${eth(p.minBond)} ETH` : "—"} sub={pErr ? "could not read parameters" : "per committed slot"} />
           </div>
 
-          <NodeRegistryCard registry={registry} reg={reg} nodes={nodes} err={regErr} />
+          <NodeRegistryCard registry={registry} reg={reg} nodes={nodes} err={regErr} onRetry={() => setTick((t) => t + 1)} />
 
           {registry && reg && (
             <OperatorCard
@@ -323,20 +369,22 @@ export function Network() {
 
           <Card title="Leaderboard" right={<span className="text-xs text-dim">from oracle and market events since deployment</span>}>
             {scoreErr ? (
-              <p className="text-sm text-bad">Could not read events: {scoreErr}</p>
+              <ReadError msg={scoreErr} onRetry={() => setScoreTick((t) => t + 1)} />
             ) : !scores ? (
               <p className="text-sm text-dim">Scanning events…</p>
             ) : board.length === 0 ? (
               <p className="text-sm text-dim">No batches committed or jobs claimed yet.</p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[640px] text-left text-sm">
+                <table className="w-full min-w-[760px] text-left text-sm">
                   <thead className="text-xs uppercase tracking-wider text-mute">
                     <tr>
                       <th className="py-2 pr-4 font-medium">Operator</th>
                       <th className="py-2 pr-4 text-right font-medium">Batches</th>
                       <th className="py-2 pr-4 text-right font-medium">Slots committed</th>
-                      <th className="py-2 pr-4 text-right font-medium">Requests fulfilled</th>
+                      <th className="py-2 pr-4 text-right font-medium" title="Draws assigned to this provider by requests">Draws</th>
+                      <th className="py-2 pr-4 text-right font-medium" title="Draws whose committed entropy was revealed">Reveals</th>
+                      <th className="py-2 pr-4 text-right font-medium" title="Draws not revealed before the timeout; slot bond slashed">Slashes</th>
                       <th className="py-2 pr-4 text-right font-medium">Jobs claimed</th>
                       <th className="py-2 text-right font-medium">Jobs completed</th>
                     </tr>
@@ -351,7 +399,11 @@ export function Network() {
                         </td>
                         <td className="py-2 pr-4 text-right">{r.batches}</td>
                         <td className="py-2 pr-4 text-right">{r.slots}</td>
-                        <td className="py-2 pr-4 text-right">{r.fulfilled}</td>
+                        <td className="py-2 pr-4 text-right">{r.draws}</td>
+                        <td className="py-2 pr-4 text-right">{r.reveals}</td>
+                        <td className={`py-2 pr-4 text-right ${r.slashes ? "text-bad" : ""}`} title={r.slashes ? `${eth(r.slashed)} ETH slashed` : undefined}>
+                          {r.slashes}
+                        </td>
                         <td className="py-2 pr-4 text-right">{r.claimed}</td>
                         <td className="py-2 text-right">{r.completed}</td>
                       </tr>
@@ -370,7 +422,16 @@ export function Network() {
                   <dd className="font-mono">{eth(p.fee)} ETH</dd>
                   <dt className="text-mute">Provider bond</dt>
                   <dd className="font-mono">{eth(p.minBond)} ETH / slot</dd>
-                  <dt className="text-mute">Request refund after</dt>
+                  <dt className="text-mute">Max sources</dt>
+                  <dd className="font-mono">{p.maxSources} providers per request</dd>
+                  <dt className="text-mute">Randomness beacon</dt>
+                  <dd>
+                    <a href={explorerAddress(chain, p.beacon)} target="_blank" rel="noreferrer" className="hover:text-q">
+                      <Mono>{p.beacon}</Mono>
+                    </a>
+                    <div className="text-xs text-dim">drand evmnet, BLS signature checked on chain</div>
+                  </dd>
+                  <dt className="text-mute">Request timeout</dt>
                   <dd className="font-mono">{Number(p.timeout) / 60} min</dd>
                   <dt className="text-mute">Solver bond</dt>
                   <dd className="font-mono">{p.bondBps / 100}% of reward</dd>
@@ -395,22 +456,31 @@ export function Network() {
                     <Mono>{p.arbiter}</Mono>
                   </dd>
                 </dl>
+              ) : pErr ? (
+                <ReadError msg={pErr} onRetry={() => setPTick((t) => t + 1)} />
               ) : (
                 <p className="text-sm text-dim">Loading…</p>
               )}
             </Card>
 
-            <Card title="Oracle entropy providers">
+            <Card title="Oracle entropy providers" right={<span className="text-xs text-dim">anyone who committed a batch</span>}>
               <div className="space-y-2 text-sm">
-                {providers.map((a) => (
-                  <div key={a} className="flex items-center gap-2">
-                    <Badge tone="q">entropy</Badge>
-                    <Mono>{a}</Mono>
-                    {nameOf.get(a.toLowerCase()) && <span className="text-xs text-mute">{nameOf.get(a.toLowerCase())}</span>}
+                {providers?.map((x) => (
+                  <div key={x.address} className="flex flex-wrap items-center gap-2">
+                    <Badge tone={x.active ? "q" : "mute"}>{x.active ? "active" : "no free slots"}</Badge>
+                    <a href={`#/explorer/${x.address}`} className="hover:text-q" title="Activity in the explorer">
+                      <Mono>{x.address}</Mono>
+                    </a>
+                    {nameOf.get(x.address.toLowerCase()) && <span className="text-xs text-mute">{nameOf.get(x.address.toLowerCase())}</span>}
+                    <span className="text-xs text-dim">
+                      {x.batches} {x.batches === 1 ? "batch" : "batches"}
+                      {x.active && ` · ${x.free === undefined ? "free slots unreadable" : `${x.free} free slots`}`}
+                    </span>
                   </div>
                 ))}
-                {scores && providers.length === 0 && <p className="text-dim">No providers allowlisted.</p>}
-                {!scores && !scoreErr && <p className="text-dim">Scanning events…</p>}
+                {providers && providers.length === 0 && <p className="text-dim">No batches committed yet, so no providers.</p>}
+                {scoreErr && <ReadError msg={scoreErr} onRetry={() => setScoreTick((t) => t + 1)} />}
+                {!providers && !scoreErr && <p className="text-dim">Scanning events…</p>}
               </div>
               {owed !== undefined && owed > 0n && (
                 <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-line bg-ink px-4 py-3">
@@ -459,9 +529,13 @@ export function Network() {
 
           <Card title="Run a node">
             <p className="mb-3 text-sm text-mute">
-              The node is a single Node.js process. As a solver it needs only a funded wallet. As an entropy provider it also needs to be allowlisted on
-              the oracle by the admin and a quantum source (IBM Quantum or a QRNG API key). Registering in the node registry is optional and
-              permissionless; it is how requesters see who is live.
+              The node (<span className="font-mono text-fg">node/</span> in the repo) is a single Node.js process. As a solver it needs only a funded
+              wallet. As an entropy provider it needs a quantum source (IBM Quantum or a QRNG API key) and ETH for the bond: no allowlist, anyone can
+              commit a batch with a bond of {p ? <span className="font-mono text-fg">{eth(p.minBond)} ETH</span> : "minBondPerSlot"} per slot. Each
+              request mixes entropy from up to {p ? <span className="font-mono text-fg">{p.maxSources}</span> : "maxSources"} providers with a drand
+              round verified on chain, so no single provider can predict or steer the result. A revealed slot returns its bond; a slot left unrevealed
+              past the timeout is slashed to the requester. Registering in the node registry is optional and permissionless; it is how requesters see
+              who is live.
               {chain.testnet && (
                 <>
                   {" "}
@@ -484,6 +558,18 @@ npm start                 # solver + provider loops`}</Code>
   );
 }
 
+/** A failed chain read: say so plainly (never look like an empty protocol) and offer a retry. */
+function ReadError({ msg, onRetry }: { msg: string; onRetry(): void }) {
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-xl border border-bad/30 bg-bad/5 px-4 py-3 text-sm text-bad">
+      <span className="min-w-0 break-words">Could not read from chain: {msg}</span>
+      <Button variant="ghost" className="shrink-0 px-2.5 py-1 text-xs" onClick={onRetry}>
+        Retry
+      </Button>
+    </div>
+  );
+}
+
 function fmtDuration(s: bigint) {
   const n = Number(s);
   if (n >= 86400) return `${+(n / 86400).toFixed(2)} days`;
@@ -491,7 +577,7 @@ function fmtDuration(s: bigint) {
   return `${+(n / 60).toFixed(2)} min`;
 }
 
-function NodeRegistryCard({ registry, reg, nodes, err }: { registry?: Address; reg?: RegParams; nodes: NodeInfo[]; err: string }) {
+function NodeRegistryCard({ registry, reg, nodes, err, onRetry }: { registry?: Address; reg?: RegParams; nodes: NodeInfo[]; err: string; onRetry(): void }) {
   const { chain } = useWallet();
   if (!registry)
     return (
@@ -503,7 +589,7 @@ function NodeRegistryCard({ registry, reg, nodes, err }: { registry?: Address; r
   return (
     <Card title="Node registry" right={reg && <span className="text-xs text-dim">{String(reg.count)} operators</span>}>
       {err ? (
-        <p className="text-sm text-bad">{err}</p>
+        <ReadError msg={err} onRetry={onRetry} />
       ) : !reg ? (
         <p className="text-sm text-dim">Loading…</p>
       ) : nodes.length === 0 ? (
@@ -744,8 +830,8 @@ function OperatorCard(props: {
               </>
             ) : (
               <p className="text-sm text-mute">
-                Registration is permissionless and stores your roles, a JSON metadata record and your stake on chain. Being accepted as an entropy
-                provider by the oracle is a separate allowlist set by the oracle admin.
+                Registration is permissionless and stores your roles, a JSON metadata record and your stake on chain. Providing entropy to the
+                oracle does not need it: the node commits bonded batches to the oracle directly, with no allowlist.
               </p>
             )}
             <TxNote tx={tx} />

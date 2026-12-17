@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { isAddress, toHex, zeroAddress, type Address, type Hex } from "viem";
 import { Badge, Button, Card, Input, Mono, NotDeployed, PageHead } from "../components/ui";
-import { ABI, JOB_STATUS, SOURCE_LABEL, SWAP_KIND, type Deployment } from "../lib/contracts";
+import { ABI, JOB_STATUS, oracleFromBlock, SOURCE_LABEL, SWAP_KIND, type Deployment } from "../lib/contracts";
 import { explorerAddress, explorerTx } from "../lib/chains";
-import { byNewest, decodeQuditLogs, earliestBlock, getLogsChunked, quditSources, type Module, type QLog, type Source } from "../lib/logs";
+import { byNewest, decodeQuditLogs, earliestBlock, feedEvents, getLogsChunked, quditSources, type Module, type QLog, type Source } from "../lib/logs";
 import { useWallet } from "../lib/wallet";
 import { ago, errMsg, eth, fromDataUri, short } from "../lib/format";
 
@@ -19,8 +19,10 @@ const ID_PREFIX: Record<string, string> = {
   streamId: "stream",
   programId: "program",
   tokenId: "token",
+  round: "round",
+  beaconRound: "round",
 };
-const STRUCT_KINDS = ["job", "request", "batch", "offer", "lock", "stream", "program", "token"] as const;
+const STRUCT_KINDS = ["job", "request", "batch", "offer", "lock", "stream", "program", "token", "round"] as const;
 type StructKind = (typeof STRUCT_KINDS)[number];
 const KIND_KEY: Record<StructKind, string> = {
   job: "jobId",
@@ -31,9 +33,10 @@ const KIND_KEY: Record<StructKind, string> = {
   stream: "streamId",
   program: "programId",
   token: "tokenId",
+  round: "round",
 };
 
-const TIME_KEYS = new Set(["deadline", "timelock", "expiry", "start", "cliff", "end", "requestedAt", "submittedAt", "registeredAt", "lastHeartbeat", "unbondingAt", "at", "withdrawableAt"]);
+const TIME_KEYS = new Set(["deadline", "timelock", "expiry", "start", "cliff", "end", "requestedAt", "submittedAt", "registeredAt", "lastHeartbeat", "unbondingAt", "at", "withdrawableAt", "beaconTime"]);
 const ETH_KEYS = new Set(["fee", "amount", "stake", "total", "bond", "minStake", "reward", "deposit", "refunded", "toRecipient", "toSender", "bondPerSlot", "minBondPerSlot", "withdrawn", "dripAmount"]);
 /** Modules whose amounts are always native ETH. */
 const ETH_MODULES = new Set<Module>(["Oracle", "Registry", "Faucet", "Art"]);
@@ -41,6 +44,7 @@ const HEX_KEYS = new Set(["randomness"]);
 
 const MODULE_TONE: Record<Module, "q" | "v" | "ok" | "warn" | "mute"> = {
   Oracle: "q",
+  Beacon: "v",
   Compute: "v",
   Vaults: "ok",
   Swap: "warn",
@@ -115,6 +119,16 @@ function Val({ k, v, ctx }: { k: string; v: unknown; ctx: Ctx }): ReactNode {
   }
   if (typeof v === "boolean") return <span className="font-mono">{v ? "true" : "false"}</span>;
   if (typeof v === "string") {
+    // BatchEvidence carries the whole XEB transcript: show its size, verify it on the Randomness page.
+    if (k === "evidence" && /^0x[0-9a-fA-F]*$/.test(v))
+      return (
+        <span className="font-mono">
+          {(v.length - 2) / 2} bytes{" "}
+          <a href="#/randomness" className="font-sans text-q underline decoration-dotted">
+            verify
+          </a>
+        </span>
+      );
     if (/^0x[0-9a-fA-F]{40}$/.test(v)) {
       if (v === zeroAddress) return <span className="font-mono text-dim">{k === "token" ? "ETH (0x0)" : "0x0"}</span>;
       return (
@@ -258,7 +272,21 @@ function LogTable({ rows, times, search, empty }: { rows: QLog[]; times: Map<str
   );
 }
 
-type StructView = { title: string; module: Module; fields: [string, unknown][]; image?: string; ethCtx: boolean; error?: string };
+type DrawRow = { index: number; provider: Address; batchId: number; slot: number; revealed: boolean; entropy: Hex };
+/** Existence and size of a batch's BatchEvidence log (the transcript itself is fetched on the Randomness page). */
+type Evidence = { found: true; bytes: number; tx: Hex } | { found: false } | { error: string };
+type StructView = {
+  title: string;
+  module: Module;
+  fields: [string, unknown][];
+  image?: string;
+  ethCtx: boolean;
+  error?: string;
+  draws?: DrawRow[];
+  evidence?: Evidence;
+};
+
+const ZERO32 = `0x${"0".repeat(64)}`;
 
 async function loadStruct(kind: StructKind, id: bigint, d: Deployment, pc: any): Promise<StructView> {
   const read = (address: Address | undefined, abi: any, functionName: string, args: unknown[] = []) => {
@@ -284,14 +312,93 @@ async function loadStruct(kind: StructKind, id: bigint, d: Deployment, pc: any):
       return { title: `Job #${id}`, module: "Compute", ethCtx: j.token === zeroAddress, fields };
     }
     case "request": {
-      const r = await read(d.QuantumRandomOracle, ABI.oracle, "getRequest", [id]);
+      const o = d.QuantumRandomOracle;
+      const [r, draws, beacon] = await Promise.all([read(o, ABI.oracle, "getRequest", [id]), read(o, ABI.oracle, "getDraws", [id]), read(o, ABI.oracle, "beacon")]);
       if (r.requester === zeroAddress) throw new Error(`Request #${id} does not exist.`);
-      return { title: `Randomness request #${id}`, module: "Oracle", ethCtx: true, fields: entries(r) };
+      const ids = [...new Set((draws as any[]).map((x) => Number(x.batchId)))];
+      const [batches, beaconValue, beaconTime] = await Promise.all([
+        Promise.all(ids.map((b) => read(o, ABI.oracle, "getBatch", [BigInt(b)]))),
+        read(beacon, ABI.beacon, "valueOf", [r.beaconRound]) as Promise<Hex>,
+        read(beacon, ABI.beacon, "timeOf", [r.beaconRound]) as Promise<bigint>,
+      ]);
+      const providerOf = new Map(ids.map((b, i) => [b, (batches[i] as any).provider as Address]));
+      const stored = beaconValue !== ZERO32;
+      const status = r.settled ? (r.randomness !== 0n ? "fulfilled" : "refunded") : "pending";
+      return {
+        title: `Randomness request #${id}`,
+        module: "Oracle",
+        ethCtx: true,
+        fields: [
+          ["status", status],
+          ["requester", r.requester],
+          ["requestedAt", r.requestedAt],
+          ["fee", r.fee],
+          ["sources", r.sources],
+          ["revealed", `${r.revealed} of ${r.sources}`],
+          ["userSeed", r.userSeed],
+          ["callbackGasLimit", r.callbackGasLimit],
+          ["randomness", r.randomness],
+          ["beacon", beacon],
+          ["beaconRound", r.beaconRound],
+          ["beaconTime", beaconTime],
+          ["beaconStored", stored ? "yes, verified on chain" : "not yet"],
+          ...(stored ? ([["beaconValue", beaconValue]] as [string, unknown][]) : []),
+        ],
+        draws: (draws as any[]).map((x, i) => ({
+          index: i,
+          provider: providerOf.get(Number(x.batchId)) ?? zeroAddress,
+          batchId: Number(x.batchId),
+          slot: Number(x.slot),
+          revealed: x.revealed,
+          entropy: x.entropy,
+        })),
+      };
     }
     case "batch": {
-      const b = await read(d.QuantumRandomOracle, ABI.oracle, "getBatch", [id]);
+      const o = d.QuantumRandomOracle;
+      const b = await read(o, ABI.oracle, "getBatch", [id]);
       if (b.provider === zeroAddress) throw new Error(`Batch #${id} does not exist.`);
-      return { title: `Entropy batch #${id}`, module: "Oracle", ethCtx: true, fields: entries(b) };
+      // One BatchEvidence log at most per batch; only this one is fetched, never in bulk.
+      const evidence: Evidence = await (async () => {
+        const event = ABI.oracle.find((x) => x.type === "event" && x.name === "BatchEvidence");
+        const logs = await getLogsChunked(pc, { address: o, event, args: { batchId: id } }, oracleFromBlock(d));
+        if (!logs.length) return { found: false } as const;
+        const ev = String(logs[0].args?.evidence ?? "0x");
+        return { found: true, bytes: (ev.length - 2) / 2, tx: logs[0].transactionHash as Hex } as const;
+      })().catch((e) => ({ error: errMsg(e) }));
+      return {
+        title: `Entropy batch #${id}`,
+        module: "Oracle",
+        ethCtx: true,
+        fields: [
+          ["provider", b.provider],
+          ["source", b.source],
+          ["size", b.size],
+          ["used", b.used],
+          ["free", b.size - b.used],
+          ["bond", b.bond],
+          ["bondPerSlot", b.bondPerSlot],
+          ["root", b.root],
+          ["proofURI", b.proofURI],
+        ],
+        evidence,
+      };
+    }
+    case "round": {
+      const beacon = (await read(d.QuantumRandomOracle, ABI.oracle, "beacon")) as Address;
+      const [value, time] = (await Promise.all([read(beacon, ABI.beacon, "valueOf", [id]), read(beacon, ABI.beacon, "timeOf", [id])])) as [Hex, bigint];
+      const stored = value !== ZERO32;
+      return {
+        title: `drand round #${id}`,
+        module: "Beacon",
+        ethCtx: false,
+        fields: [
+          ["beacon", beacon],
+          ["beaconTime", time],
+          ["stored", stored ? "yes, BLS signature verified on chain" : "not stored on chain yet"],
+          ...(stored ? ([["value", value]] as [string, unknown][]) : []),
+        ],
+      };
     }
     case "program": {
       const p = await read(d.QuantumComputeMarket, ABI.market, "getProgram", [id]);
@@ -351,6 +458,11 @@ export function Explorer() {
   const [loading, setLoading] = useState(false);
   const [progress, setProgress] = useState("");
   const [error, setError] = useState("");
+  // Which scan failed, so Retry repeats it. "initial" means nothing was read yet.
+  const [failed, setFailed] = useState<"initial" | "older" | "refresh">();
+  const [reloadKey, setReloadKey] = useState(0);
+  // Block range of the scan in flight, shown while it runs.
+  const [pending, setPending] = useState("");
   const [mod, setMod] = useState<Module | "All">("All");
   const [input, setInput] = useState(hashQuery);
   const [qText, setQText] = useState(hashQuery);
@@ -376,7 +488,8 @@ export function Explorer() {
   const scan = useCallback(
     async (from: bigint, to: bigint, g: number) => {
       const addrs = sources.map((s) => s.address);
-      const raw = await getLogsChunked(publicClient, { address: addrs }, from, to, {
+      // Topic filter: every current event except heavy ones (BatchEvidence transcripts).
+      const raw = await getLogsChunked(publicClient, { address: addrs, events: feedEvents(sources) }, from, to, {
         onProgress: (done, total) => g === gen.current && setProgress(`${((Number(done) / Number(total)) * 100).toFixed(0)}%`),
       });
       return decodeQuditLogs(sources, raw);
@@ -392,51 +505,65 @@ export function Explorer() {
     setLowest(undefined);
     setTimes(new Map());
     setError("");
+    setFailed(undefined);
+    setPending("");
     if (!deployment || !sources.length) return;
     setLoading(true);
     (async () => {
       const h = await publicClient.getBlockNumber();
       const from = h - WINDOW + 1n > base ? h - WINDOW + 1n : base;
+      if (g === gen.current) setPending(`blocks ${from} – ${h}`);
       const logs = await scan(from, h, g);
       if (g !== gen.current) return;
       setHead(h);
       setLowest(from);
       setRows(logs.sort(byNewest));
     })()
-      .catch((e) => g === gen.current && setError(errMsg(e)))
-      .finally(() => g === gen.current && (setLoading(false), setProgress("")));
-  }, [deployment, sources, publicClient, base, scan]);
+      .catch((e) => g === gen.current && (setError(errMsg(e)), setFailed("initial")))
+      .finally(() => g === gen.current && (setLoading(false), setProgress(""), setPending("")));
+  }, [deployment, sources, publicClient, base, scan, reloadKey]);
 
-  const loadOlder = async () => {
-    if (lowest === undefined || lowest <= base) return;
+  /** Runs one incremental scan with shared loading / error bookkeeping. */
+  const step = async (kind: "older" | "refresh", fn: (g: number) => Promise<void>) => {
     const g = gen.current;
     setLoading(true);
     setError("");
+    setFailed(undefined);
     try {
-      const to = lowest - 1n;
-      const from = to - WINDOW + 1n > base ? to - WINDOW + 1n : base;
-      const logs = await scan(from, to, g);
-      if (g !== gen.current) return;
-      setLowest(from);
-      setRows((r) => [...r, ...logs].sort(byNewest));
+      await fn(g);
     } catch (e) {
-      if (g === gen.current) setError(errMsg(e));
+      if (g === gen.current) {
+        setError(errMsg(e));
+        setFailed(kind);
+      }
     } finally {
       if (g === gen.current) {
         setLoading(false);
         setProgress("");
+        setPending("");
       }
     }
   };
 
-  const refresh = async () => {
+  const loadOlder = () => {
+    if (lowest === undefined || lowest <= base) return;
+    return step("older", async (g) => {
+      const to = lowest - 1n;
+      const from = to - WINDOW + 1n > base ? to - WINDOW + 1n : base;
+      setPending(`blocks ${from} – ${to}`);
+      const logs = await scan(from, to, g);
+      if (g !== gen.current) return;
+      setLowest(from);
+      setRows((r) => [...r, ...logs].sort(byNewest));
+    });
+  };
+
+  const refresh = () => {
     if (head === undefined) return;
-    const g = gen.current;
-    setLoading(true);
-    setError("");
-    try {
+    return step("refresh", async (g) => {
       const h = await publicClient.getBlockNumber();
       if (h <= head) return;
+      setPending(`blocks ${head + 1n} – ${h}`);
       const logs = await scan(head + 1n, h, g);
       if (g !== gen.current) return;
       setHead(h);
@@ -444,14 +571,13 @@ export function Explorer() {
         const seen = new Set(r.map((x) => x.key));
         return [...logs.filter((x) => !seen.has(x.key)), ...r].sort(byNewest);
       });
-    } catch (e) {
-      if (g === gen.current) setError(errMsg(e));
-    } finally {
-      if (g === gen.current) {
-        setLoading(false);
-        setProgress("");
-      }
-    }
+    });
+  };
+
+  const retry = () => {
+    if (failed === "older") loadOlder();
+    else if (failed === "refresh") refresh();
+    else setReloadKey((k) => k + 1);
   };
 
   const query = useMemo(() => parseQuery(qText), [qText]);
@@ -464,7 +590,7 @@ export function Explorer() {
       r = r.filter((x) => x.address.toLowerCase() === a || mentions(x.args, a));
     } else if (query.kind === "struct") {
       const key = KIND_KEY[query.struct];
-      const wantModule: Module = { job: "Compute", program: "Compute", request: "Oracle", batch: "Oracle", offer: "Swap", lock: "Swap", stream: "Streams", token: "Art" }[query.struct] as Module;
+      const wantModule: Module = { job: "Compute", program: "Compute", request: "Oracle", batch: "Oracle", offer: "Swap", lock: "Swap", stream: "Streams", token: "Art", round: "Beacon" }[query.struct] as Module;
       r = rows.filter((x) => x.module === wantModule && x.args[key] !== undefined && BigInt(x.args[key] as bigint | number) === query.id);
     }
     return r;
@@ -509,14 +635,14 @@ export function Explorer() {
         A live feed of events from every Qudit contract on {chain.name}, decoded with the contract ABIs. Search an address, a transaction hash, or an
         object such as <span className="font-mono text-fg">job:3</span>, <span className="font-mono text-fg">request:12</span>,{" "}
         <span className="font-mono text-fg">batch:0</span>, <span className="font-mono text-fg">offer:1</span>, <span className="font-mono text-fg">lock:2</span>,{" "}
-        <span className="font-mono text-fg">stream:0</span>, <span className="font-mono text-fg">program:0</span> or <span className="font-mono text-fg">token:5</span>.
+        <span className="font-mono text-fg">stream:0</span>, <span className="font-mono text-fg">program:0</span>, <span className="font-mono text-fg">token:5</span> or <span className="font-mono text-fg">round:1000</span> (a drand round).
       </PageHead>
       {!deployment ? (
         <NotDeployed />
       ) : (
         <div className="space-y-5">
           <form onSubmit={submit} className="flex gap-2">
-            <Input value={input} onChange={(e) => setInput(e.target.value)} placeholder="0x address, 0x tx hash, job:1, request:4, batch:0, offer:2, lock:0, stream:1, token:3" />
+            <Input value={input} onChange={(e) => setInput(e.target.value)} placeholder="0x address, 0x tx hash, job:1, request:4, batch:0, offer:2, lock:0, stream:1, token:3, round:1000" />
             <Button type="submit">Search</Button>
             {qText && (
               <Button type="button" variant="ghost" onClick={() => search("")}>
@@ -534,7 +660,7 @@ export function Explorer() {
             title={query.kind === "address" ? "Activity of this address" : query.kind === "struct" ? "Related events" : "Activity"}
             right={
               <span className="flex items-center gap-3 text-xs text-dim">
-                {loading ? `Scanning ${progress}` : range}
+                {loading ? `Scanning ${pending}${progress ? ` · ${progress}` : ""}` : range}
                 <Button variant="ghost" className="px-2.5 py-1 text-xs" onClick={refresh} disabled={loading || head === undefined}>
                   Refresh
                 </Button>
@@ -550,21 +676,37 @@ export function Explorer() {
                     className={`rounded-md border px-2.5 py-1 text-xs transition ${mod === m ? "border-q/50 bg-q/10 text-q" : "border-line-2 text-mute hover:text-fg"}`}
                   >
                     {m}
-                    <span className="ml-1.5 font-mono text-dim">{m === "All" ? rows.length : (counts[m] ?? 0)}</span>
+                    {/* Counts are only meaningful once a scan succeeded. */}
+                    <span className="ml-1.5 font-mono text-dim">{head === undefined ? "—" : m === "All" ? rows.length : (counts[m] ?? 0)}</span>
                   </button>
                 ))}
               </div>
             )}
-            {error && <p className="mb-3 text-sm text-bad">Could not read events: {error}</p>}
-            <LogTable
-              rows={feed}
-              times={times}
-              search={search}
-              empty={loading && !rows.length ? "Scanning the latest blocks…" : `No matching events in ${range || "the scanned range"}.`}
-            />
+            {error && (
+              <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-bad/30 bg-bad/5 px-4 py-3 text-sm text-bad">
+                <span className="min-w-0 break-words">
+                  {failed === "initial" ? "Could not read events from the RPC, so nothing below reflects the chain yet" : "Could not read events"}: {error}
+                </span>
+                <Button variant="ghost" className="shrink-0 px-2.5 py-1 text-xs" onClick={retry} disabled={loading}>
+                  Retry
+                </Button>
+              </div>
+            )}
+            {head === undefined ? (
+              // No successful read yet: never claim the protocol is empty.
+              !error && <p className="text-sm text-dim">Scanning {pending || "the latest blocks"}…</p>
+            ) : (
+              <LogTable rows={feed} times={times} search={search} empty={`No matching events in ${range}.`} />
+            )}
             <div className="mt-4 flex items-center justify-between gap-3 border-t border-line pt-3 text-xs text-dim">
               <span>
-                {exhausted ? "Scanned back to the deployment block." : `Showing ${range}. Older activity needs another scan.`}
+                {head === undefined
+                  ? loading
+                    ? `Reading ${pending || "the latest block number"}…`
+                    : "No blocks scanned yet."
+                  : exhausted
+                    ? `Showing ${range}, back to the deployment block.`
+                    : `Showing ${range}. Older activity needs another scan.`}
                 {query.kind === "address" && " Matches events where the address is the emitting contract or appears in the event arguments."}
               </span>
               {!exhausted && (
@@ -613,6 +755,7 @@ function TxView({ hash, sources, search }: { hash: Hex; sources: Source[]; searc
   const { publicClient, chain } = useWallet();
   const [st, setSt] = useState<{ logs: QLog[]; other: number; from: Address; to?: Address | null; status: string; block: bigint; ts?: bigint }>();
   const [err, setErr] = useState("");
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     setSt(undefined);
     setErr("");
@@ -626,7 +769,7 @@ function TxView({ hash, sources, search }: { hash: Hex; sources: Source[]; searc
     return () => {
       stop = true;
     };
-  }, [hash, sources, publicClient]);
+  }, [hash, sources, publicClient, tick]);
   const times = useMemo(() => new Map(st?.ts !== undefined ? [[String(st.block), st.ts]] : []), [st]);
   return (
     <Card
@@ -639,7 +782,12 @@ function TxView({ hash, sources, search }: { hash: Hex; sources: Source[]; searc
     >
       <Mono className="text-fg">{hash}</Mono>
       {err ? (
-        <p className="mt-3 text-sm text-bad">{/could not be found|not found/i.test(err) ? `No receipt for this hash on ${chain.name}.` : err}</p>
+        <div className="mt-3 flex items-center justify-between gap-3 text-sm text-bad">
+          <span className="min-w-0 break-words">{/could not be found|not found/i.test(err) ? `No receipt for this hash on ${chain.name}.` : `Could not read the receipt: ${err}`}</span>
+          <Button variant="ghost" className="shrink-0 px-2.5 py-1 text-xs" onClick={() => setTick((t) => t + 1)}>
+            Retry
+          </Button>
+        </div>
       ) : !st ? (
         <p className="mt-3 text-sm text-dim">Loading receipt…</p>
       ) : (
@@ -672,13 +820,16 @@ function TxView({ hash, sources, search }: { hash: Hex; sources: Source[]; searc
 }
 
 function StructCard({ kind, id, search }: { kind: StructKind; id: bigint; search(q: string): void }) {
-  const { deployment, publicClient } = useWallet();
+  const { deployment, publicClient, chain } = useWallet();
   const [v, setV] = useState<StructView>();
   const [err, setErr] = useState("");
+  const [missing, setMissing] = useState(false);
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!deployment) return;
     setV(undefined);
     setErr("");
+    setMissing(false);
     let stop = false;
     loadStruct(kind, id, deployment, publicClient)
       .then((x) => !stop && setV(x))
@@ -686,31 +837,102 @@ function StructCard({ kind, id, search }: { kind: StructKind; id: bigint; search
         if (stop) return;
         const m = errMsg(e);
         // Getters on arrays revert with an out-of-bounds panic for ids that were never created.
-        setErr(/out.of.bounds|nonexistent/i.test(`${m} ${(e as any)?.details ?? ""}`) ? `${kind} #${id} does not exist.` : m);
+        const gone = /out.of.bounds|nonexistent|does not exist/i.test(`${m} ${(e as any)?.details ?? ""}`);
+        setMissing(gone);
+        setErr(gone && !/does not exist/.test(m) ? `${kind} #${id} does not exist.` : m);
       });
     return () => {
       stop = true;
     };
-  }, [kind, id, deployment, publicClient]);
+  }, [kind, id, deployment, publicClient, tick]);
+  const ctx: Ctx = { module: v?.module, eth: !!v?.ethCtx, search };
   return (
     <Card title={v?.title ?? `${kind} #${id}`} right={v && <Badge tone={MODULE_TONE[v.module]}>{v.module}</Badge>}>
       {err ? (
-        <p className="text-sm text-bad">{err}</p>
+        <div className="flex items-center justify-between gap-3 text-sm text-bad">
+          <span className="min-w-0 break-words">{missing ? err : `Could not read from chain: ${err}`}</span>
+          {!missing && (
+            <Button variant="ghost" className="shrink-0 px-2.5 py-1 text-xs" onClick={() => setTick((t) => t + 1)}>
+              Retry
+            </Button>
+          )}
+        </div>
       ) : !v ? (
         <p className="text-sm text-dim">Reading from chain…</p>
       ) : (
-        <div className="flex flex-col gap-5 md:flex-row">
-          {v.image && <img src={v.image} alt={v.title} className="h-48 w-48 shrink-0 rounded-xl border border-line" />}
-          <dl className="grid flex-1 grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-            {v.fields.map(([k, val]) => (
-              <div key={k} className="contents">
-                <dt className="text-mute">{k}</dt>
-                <dd className="min-w-0 break-words">
-                  <Val k={k} v={val} ctx={{ module: v.module, eth: v.ethCtx, search }} />
-                </dd>
-              </div>
-            ))}
-          </dl>
+        <div className="space-y-5">
+          <div className="flex flex-col gap-5 md:flex-row">
+            {v.image && <img src={v.image} alt={v.title} className="h-48 w-48 shrink-0 rounded-xl border border-line" />}
+            <dl className="grid flex-1 grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+              {v.fields.map(([k, val]) => (
+                <div key={k} className="contents">
+                  <dt className="text-mute">{k}</dt>
+                  <dd className="min-w-0 break-words">
+                    <Val k={k} v={val} ctx={ctx} />
+                  </dd>
+                </div>
+              ))}
+              {v.evidence && (
+                <>
+                  <dt className="text-mute">evidence</dt>
+                  <dd className="min-w-0 break-words">
+                    {"error" in v.evidence ? (
+                      <span className="text-bad">could not scan for BatchEvidence: {v.evidence.error}</span>
+                    ) : v.evidence.found ? (
+                      <span>
+                        <span className="font-mono">BatchEvidence log, {v.evidence.bytes} bytes</span>{" "}
+                        <a href={explorerTx(chain, v.evidence.tx)} target="_blank" rel="noreferrer" className="text-xs text-dim hover:text-q">
+                          tx ↗
+                        </a>{" "}
+                        · <a href="#/randomness" className="text-q underline decoration-dotted">verify the transcript on the Randomness page</a>
+                      </span>
+                    ) : (
+                      <span className="text-dim">no BatchEvidence log for this batch</span>
+                    )}
+                  </dd>
+                </>
+              )}
+            </dl>
+          </div>
+          {v.draws && (
+            <div>
+              <div className="mb-2 text-xs font-medium uppercase tracking-wider text-mute">Draws ({v.draws.length})</div>
+              {v.draws.length === 0 ? (
+                <p className="text-sm text-dim">This request has no draws.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[640px] text-left text-sm">
+                    <thead className="text-xs uppercase tracking-wider text-mute">
+                      <tr>
+                        <th className="py-2 pr-4 font-medium">#</th>
+                        <th className="py-2 pr-4 font-medium">Provider</th>
+                        <th className="py-2 pr-4 font-medium">Batch</th>
+                        <th className="py-2 pr-4 font-medium">Slot</th>
+                        <th className="py-2 pr-4 font-medium">Revealed</th>
+                        <th className="py-2 font-medium">Entropy</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {v.draws.map((dr) => (
+                        <tr key={dr.index}>
+                          <td className="py-2 pr-4 font-mono text-mute">{dr.index}</td>
+                          <td className="py-2 pr-4">
+                            <Val k="provider" v={dr.provider} ctx={ctx} />
+                          </td>
+                          <td className="py-2 pr-4">
+                            <Val k="batchId" v={dr.batchId} ctx={ctx} />
+                          </td>
+                          <td className="py-2 pr-4 font-mono">{dr.slot}</td>
+                          <td className="py-2 pr-4">{dr.revealed ? <Badge tone="ok">yes</Badge> : <Badge tone="warn">not yet</Badge>}</td>
+                          <td className="py-2">{dr.revealed ? <Mono className="text-mute">{dr.entropy}</Mono> : <span className="text-dim">—</span>}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </Card>

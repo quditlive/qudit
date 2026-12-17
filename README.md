@@ -3,7 +3,7 @@
 Quantum infrastructure for Robinhood Chain — [qudit.live](https://qudit.live). One protocol that brings a quantum cloud, quantum randomness and post-quantum custody to Robinhood Chain:
 
 - **Compute.** Post an OpenQASM circuit or a QUBO problem with an escrowed reward. A bonded solver runs it on IBM quantum hardware through the transpiler in this repository (QUBOs via QAOA with classically pre-optimised angles) and publishes the measured counts with the IBM job id. Developers register reusable programs and earn a royalty on every run. A portfolio tool turns Chainlink price history of Robinhood stock tokens into a QUBO.
-- **Randomness.** 256-bit values whose entropy comes from an IBM QPU — either Hadamard measurements or random-circuit sampling scored by linear cross-entropy benchmarking and passed through a Toeplitz extractor — committed in Merkle batches before any request exists. Robinhood Chain has no VRF; this fills the gap. `QuditInterference` is a reference consumer: an NFT drawn on chain from the delivered randomness.
+- **Randomness.** 256-bit values that no single party can predict or steer. Each request mixes committed entropy from up to three independent, bonded providers with a drand round from the League of Entropy whose BLS signature is verified on chain. Providers measure an IBM QPU — random-circuit sampling scored by linear cross-entropy benchmarking and passed through a Toeplitz extractor — and publish every raw sample on chain, so anyone can recompute the committed values. Robinhood Chain has no VRF; this fills the gap. `QuditInterference` is a reference consumer: an NFT drawn on chain from the delivered randomness.
 - **Vault.** A smart account controlled only by hash-based signatures: WOTS+ one-time keys in M-of-N signer slots for daily use (~150k gas per execution), and an SLH-DSA-SHA2-128s (FIPS 205) recovery key, verified on chain, behind a timelock the signers can cancel. ERC-1271 through approved hashes.
 - **Swap and Streams.** sha256 hash-time-locked contracts for cross-chain atomic swaps, an on-chain offer book for ETH, ERC-20 (stock tokens, USDG), ERC-721 and ERC-1155, and per-second payment streams.
 - **Network.** A staked node registry where operators publish, with each heartbeat, the live status and calibration of the quantum backends they reach; a protocol explorer; a testnet faucet.
@@ -20,14 +20,15 @@ All sources verified on [Blockscout](https://explorer.testnet.chain.robinhood.co
 
 | Contract | Address | |
 |---|---|---|
-| `QuantumRandomOracle` | `0x477d0eb15c93c700a0f7e0cab402e591e79f9565` | kept from the first deployment |
+| `QuantumRandomOracle` | `0xf15a8a47e4e751ab5eeaacd6f064946263be0f5f` | v2: multi-provider + drand |
+| `DrandBeacon` | `0x4e2abfb4ad535a989b35ddda2aaf4f500a991c6d` | drand evmnet BLS verifier |
 | `SLHDSAVerifier` | `0x74816e8f666fb65acf5ee4390e1bca7b862a4a63` | FIPS 205 verifier |
 | `QuantumVaultFactory` | `0x9f859cd464e63e1efbea0c812ad69ffeca1ebe73` | vault v2 |
 | `QuantumComputeMarket` | `0xf7127c5decc47e8d61b8668826c7811ce7387893` | with program registry |
 | `QuantumSwap` | `0xf84bd54b158ea3a24da461e34edc0e76a6e33b80` |  |
 | `QuantumStream` | `0x2080619dbeed197d13e73f0f3ba57e1522d163ae` |  |
 | `NodeRegistry` | `0x408d814dc6fc9901ff4b58acb6fbb47840bb3fc3` |  |
-| `QuditInterference` | `0x963dfd8d2c1d2ea33415552e39db7c784e5870b4` |  |
+| `QuditInterference` | `0x78713363fe6b804662d7fed7d7753189b27c0664` | reads the v2 oracle |
 | `QuditFaucet` | `0x94bb04520cd8e00db4073fcb6dfc83cb4d4f5363` |  |
 
 ### Robinhood Chain mainnet (4663)
@@ -36,14 +37,16 @@ The full v2 set was deployed on 2026-12-17, and every source is verified on Sour
 
 | Contract | Address | |
 |---|---|---|
-| `QuantumRandomOracle` | `0x477d0eb15c93c700a0f7e0cab402e591e79f9565` | kept from the first deployment |
+| `QuantumRandomOracle` | `0xa9e6896ec17ef70580c5a393e57c3a26087e1ca9` | v2: multi-provider + drand |
+| `DrandBeacon` | `0xeec8fc485d71624eb2685196a89e2e0c689ac592` | drand evmnet BLS verifier |
 | `SLHDSAVerifier` | `0x37c7a49a5cdf94a056fe0ffb8eac898ff2981848` | FIPS 205 verifier |
 | `QuantumVaultFactory` | `0x4581b2a9b4ce0edb0175c04c6afcabbdb7508b3a` | vault v2 |
 | `QuantumComputeMarket` | `0xe2016e0fa5a4ddf598c1897e21e9bc3cc2536446` | with program registry |
 | `QuantumSwap` | `0xbbc34d03d966c13591a3b871812472dc2db03f08` |  |
 | `QuantumStream` | `0x0f015b4bd5d065d4bfccdcb7e4cf3e11fccea11b` |  |
 | `NodeRegistry` | `0x27c163ba95727ebe48d39735a9fefd04165092b0` | min stake 0.0001 ETH, 7-day unbonding |
-| `QuditInterference` | `0x6c379d37a0bc4c0eb5b3204e2571af7160b3a0f4` |  |
+| `QuditInterference` | `0x1a713dea5532e9878723c1522ed1ad322c743b65` | reads the v2 oracle |
+| `QuantumRandomOracle` (v1, superseded) | `0x477d0eb15c93c700a0f7e0cab402e591e79f9565` |  |
 | `QuantumComputeMarket` (v1, superseded) | `0x7be04bc1ad99637fad56d9a3540560d5bf43c608` |  |
 | `QuantumVaultFactory` (v1 Lamport, superseded) | `0xd3f7a2a41074281907bbc2837d153a0d62cc4d57` |  |
 
@@ -52,6 +55,7 @@ Mainnet parameters:
 | Parameter | Value |
 |---|---|
 | Randomness fee | 0.00002 ETH |
+| Sources per request | up to 3 providers + 1 drand round |
 | Provider bond | 0.000002 ETH per slot |
 | Reveal timeout | 1 hour |
 | Solver bond | 10% of the reward |
@@ -66,6 +70,8 @@ Every transaction below can be checked on the explorers. IBM job ids are recorde
 |---|---|---|
 | Entropy batch #0: 64 slots, 100 qubits × 328 shots | mainnet | IBM job `dchaajoo52fc738587l0` on `ibm_kingston`; commit tx `0x92c6e6b87c9ebd849712b86d89ba64defd5bcb45e004486a77c9fe5c1535ebb3` |
 | Randomness request #0, fulfilled and recomputed off chain | mainnet | request `0x1f14a2d66d6c793dc812df2c8888209b6ed0159fa8b8bac311044a4dc5e94c6d`, fulfil `0x2ef0b78cf266a18120152a3f3d131294826c8fcd5f6ed0d835dba0f530e9227d` |
+| Oracle v2 batch #0: 64 values from 3,167 random-circuit samples, XEB 1.0602, every sample on chain | mainnet | IBM job `dchsdv1kg2os73eil5jg` on `ibm_fez`; commit tx `0xee860880af50d6f79d08ae770d2ff4f267e34158739403046a4368633d62e575`; check with `node scripts/verify.ts mainnet batch 0` |
+| Oracle v2 request #0: quantum value + drand round 23328623 verified on chain | mainnet | `node scripts/verify.ts mainnet request 0` |
 | Bell-state job #0 on the v2 market: 1000 shots, counts `00:491 11:493 10:6 01:10` | mainnet | IBM job `dchrhpsf4m3s73cccma0` on `ibm_kingston`, physical qubits 88 and 89 |
 | QAOA job #1: 4-variable ring QUBO, best `1010` at energy -2 (the optimum), 31.1% of shots | mainnet | IBM job `dchri163bgfs73dmjvrg` on `ibm_kingston` |
 | 2-of-2 WOTS+ vault executions (v2) | mainnet | `0x848e86e10badcba8b78c0d463b8870fdda43c74aa1dfc4f7d9e434013d05a72a`, `0x5d4ef018fb6a7d80d54640a1e7ede3398ca3ce3585f2f31010052a532c73d963` |
@@ -86,32 +92,37 @@ The `01`/`10` outcomes in the Bell jobs (1.6% to 7.6% across runs on `ibm_fez` a
 ### Randomness oracle
 
 ```
-provider                              chain                                consumer
---------                              -----                                --------
-measure N values on a QPU
-build Merkle tree over (slot, value)
-commitBatch(root, N, source, evidence) ──▶ batch stored, bond locked
-                                                          ◀── requestRandomness(userSeed, cbGas) + fee
-                                      request gets the next unused slot
-fulfill(id, value, proof) ───────────▶ verify proof against the root
-                                      r = keccak256(value, userSeed, id, chainid, oracle)
-                                      fee + slot bond → provider     ──▶ onQuantumRandom(id, r)
+providers (anyone, bonded)            chain                                    consumer
+--------------------------            -----                                    --------
+sample an IBM QPU (random circuit
+  seeded by a block hash), extract
+commitBatch(root, N, source,
+  proofURI, samples) ───────────────▶ root stored, bond locked,
+                                      samples logged as BatchEvidence
+                                                               ◀── requestRandomness(userSeed, cbGas) + fee
+                                      next slot from up to maxSources providers,
+                                      beaconRound = next drand round (not yet published)
+fulfill(id, i, value, proof, drandSig) ▶ check Merkle proof; DrandBeacon checks the
+                                      BLS signature (League of Entropy key)
+                                      r = keccak256(drandValue, values[], userSeed, id, chainid, oracle)
+                                      fee shared by providers        ──▶ onQuantumRandom(id, r)
 ```
 
-- **Commit before request.** The value for each slot is fixed before anyone can request it, so the provider cannot choose a value after seeing the request.
-- **Leaf format.** Each leaf is `keccak256(bytes.concat(keccak256(abi.encode(slot, value))))`, verified with OpenZeppelin `MerkleProof` using sorted pairs. The double hash prevents second-preimage attacks on inner nodes.
-- **Mixing.** The final value mixes in the requester's seed, the request id, the chain id and the oracle address, so one entropy value can never produce the same output in two contexts.
-- **Liveness.** If a request is not fulfilled within the timeout, `refundExpired` returns the fee and pays the slot's share of the provider bond to the requester. Withholding an unfavourable value therefore always costs the provider its bond.
-- **Payments.** Settlement is pull-based through `withdraw()`. Callbacks are capped at 2M gas and run in `try/catch`, so a failing consumer cannot block fulfilment.
-- **Evidence.** Each batch stores a `source` tag (`QPU` or `QRNG`) and an evidence URI such as `ibm:ibm_kingston:job/<id>`. IBM shows the job (circuit, backend, raw samples) only to the account that submitted it, so this is an audit trail for the operator and IBM, not a public proof.
+- **Commit before request.** Every provider's value is fixed before anyone can request it.
+- **drand after request.** The request is tied to the first drand round after its block. Nobody, including the providers, knows that round's value when the request is made, and the oracle only accepts it with a valid BLS signature from the League of Entropy group key (`DrandBeacon`, BN254, RFC 9380 hash-to-curve, ~157k gas).
+- **Several providers.** A request draws from up to `maxSources` (3) different providers, round-robin when more are active. The result is unpredictable if drand or any one provider is honest.
+- **Leaf format.** `keccak256(bytes.concat(keccak256(abi.encode(slot, value))))`, verified with OpenZeppelin `MerkleProof` (sorted pairs).
+- **Liveness.** Providers can only withhold. After the timeout anyone can `finalize`: the request settles with the values that were revealed and each missing provider's slot bond goes to the requester; with nothing revealed, or no drand round on chain, the fee is refunded.
+- **Payments.** Pull-based through `withdraw()`. Callbacks are capped at 2M gas and run in `try/catch`.
+- **Public evidence.** `ibm-xeb` batches log every measured sample, both seeds (block hashes before and after the job) and the device edges in the commit transaction. `shared/evidence.ts` regenerates the circuit, recomputes the XEB score, re-runs the Toeplitz extractor and rebuilds the committed root.
 
-How the node produces a batch:
+How the reference node produces a batch (`ENTROPY_SOURCE=ibm-xeb`):
 
-- **Choose qubits.** The node selects the 100 physical qubits with the lowest calibrated readout error on the least-busy IBM backend.
-- **Prepare.** It puts each qubit in |+⟩ using native gates (`rz(π/2) · sx · rz(π/2)`).
-- **Measure.** It measures `⌈64·512/100⌉ = 328` shots.
-- **Condition.** It compresses every 64 raw bytes into one 32-byte value with keccak256. This extractor step removes the small bias real hardware has.
-- **Persist, then commit.** The batch is saved to disk before `commitBatch`, so a crash cannot lose values that are already committed.
+- **Circuit.** A 14-qubit, depth-10 random circuit (√X/√Y/√W + CZ brickwork) seeded by the latest block hash, laid out on the device's best connected low-readout-error region so no SWAPs are needed.
+- **Sample.** Enough shots for the output size (about 3,200 for 64 values).
+- **Audit.** The node simulates the circuit classically and computes the linear XEB of the samples; a batch below 0.02 is refused.
+- **Extract.** The raw bits go through a Toeplitz-hash extractor seeded by a block hash taken after the job; the output length follows the leftover hash lemma under a conservative min-entropy estimate.
+- **Persist, then commit.** The batch is saved to disk before `commitBatch`, so a crash cannot lose committed values.
 
 ### Compute market
 
@@ -173,25 +184,15 @@ Outcomes must agree to within 1e-6.
 
 ## Verify a random value yourself
 
-```ts
-import { createPublicClient, http, keccak256, encodeAbiParameters } from "viem";
+From public chain data only, no keys:
 
-const oracle = "0x477d0eb15c93c700a0f7e0cab402e591e79f9565";
-const client = createPublicClient({ transport: http("https://rpc.mainnet.chain.robinhood.com") });
-const abi = [/* shared/abi/QuantumRandomOracle.json */];
-
-const id = 0n;
-const req = await client.readContract({ address: oracle, abi, functionName: "getRequest", args: [id] });
-const [ev] = await client.getContractEvents({ address: oracle, abi, eventName: "RandomnessFulfilled", args: { requestId: id }, fromBlock: 139576522n });
-
-const r = BigInt(keccak256(encodeAbiParameters(
-  [{ type: "bytes32" }, { type: "bytes32" }, { type: "uint256" }, { type: "uint256" }, { type: "address" }],
-  [ev.args.entropy, req.userSeed, id, 4663n, oracle],
-)));
-console.log(r === req.randomness);
+```bash
+cd node
+node --experimental-strip-types scripts/verify.ts mainnet batch 0     # seeds, XEB from every sample, Toeplitz output, Merkle root
+node --experimental-strip-types scripts/verify.ts mainnet request 0   # drand BLS signature, beacon value, final randomness
 ```
 
-`EntropyTree` in `shared/entropyTree.ts` rebuilds the Merkle proof. The web app's Randomness page runs the same check: it decodes the proof from the fulfil transaction's calldata and recomputes the root.
+The Randomness page on qudit.live runs the same checks in the browser ("Verify" on a request, "Recompute from on-chain samples" on a batch).
 
 ## Repository
 
@@ -242,7 +243,8 @@ cp .env.example .env    # NODE_PRIVATE_KEY, IBM_API_KEY, IBM_INSTANCE_CRN, optio
 npm start
 ```
 
-- **Allowlist.** The node's address must be an allowlisted provider on the oracle (`setProvider`).
+- **Providers are permissionless.** Any address can commit batches with a bond of `minBondPerSlot` per slot.
+- **Service.** On Windows, `scripts/install-service.ps1` registers the node as a logon task that restarts it if it exits.
 - **IBM backend.** The node picks the IBM backend with the shortest queue and reads its live coupling map and calibration.
 - **Restarts.** Hardware jobs survive restarts: in-flight IBM job ids are persisted under `node/data/<chainId>`.
 - **QPU budget.** IBM's free Open Plan includes about 10 QPU minutes per 28 days. A 64-value entropy batch or a small circuit takes a few seconds of QPU time.
@@ -250,15 +252,14 @@ npm start
 ## Security notes
 
 - **Not audited.** Do not hold meaningful value in these contracts.
-- **The chain cannot prove quantum origin.** Batches and results carry a source tag and an IBM job id that can be checked off chain. The chain itself only enforces commitment, ordering and payment.
-- **The provider knows each committed value before it is revealed.** A provider that leaks values to a requester lets that requester choose `userSeed` to steer the outcome. Applications with adversarial requesters should:
-  - commit to `userSeed` before the batch exists; or
-  - combine the result with a value that is unknown at request time.
-- **The provider can always withhold.** Doing so forfeits that slot's bond to the requester.
+- **The chain cannot prove quantum origin.** Published samples show how committed values were derived and that they match the circuit; they cannot show the samples were measured on IBM hardware rather than simulated (14 qubits is classically simulable). The drand round and the multi-provider mix are what make results unpredictable without trusting a provider.
+- **A provider knows its committed values before reveal.** It still cannot steer results, because the drand round is unknown when it commits and when the request is made. A provider that sees the drand value and all other reveals can choose to withhold its own value, at the cost of that slot's bond.
+- **drand liveness.** If the drand network stops, requests time out and are refunded.
 - **Disputed jobs are decided by the arbiter address.** That address is currently the deployer.
 - **WOTS+ keys are one-time.** Two signatures from the same key over different digests let an attacker forge. The contract rotates before running calls; off-chain tooling must never re-sign at a used index (the web app stores each approval before releasing it and refuses a second digest). In multisig, an approval that lost a race to another batch at the same nonce taints that key.
 - **SLH-DSA verifier is checked against `@noble/post-quantum`, not yet against NIST KAT vectors.**
 - **XEB is evidence, not proof.** A positive score shows the samples correlate with the circuit's ideal output; the Toeplitz output length rests on an assumed min-entropy.
+- **DrandBeacon is unaudited.** It is tested against real evmnet rounds and follows randa-mu/bls-solidity (MIT).
 - **The faucet's daily cap bounds scripted draining;** anyone can drip to any address.
 
 ## License

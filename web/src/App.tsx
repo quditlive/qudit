@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useWallet } from "./lib/wallet";
 import { CHAINS } from "./lib/chains";
 import { formatEther } from "viem";
@@ -13,6 +13,7 @@ import { Swap } from "./pages/Swap";
 import { Streams } from "./pages/Streams";
 import { Explorer } from "./pages/Explorer";
 import { Faucet } from "./pages/Faucet";
+import { LiveBadge } from "./components/Live";
 
 const NAV = [
   ["compute", "Compute"],
@@ -115,20 +116,21 @@ function Header({ route }: { route: string }) {
   const [err, setErr] = useState("");
   return (
     <header className="sticky top-0 z-30 border-b border-line bg-ink/80 backdrop-blur">
-      <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-5">
+      <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4 sm:px-5 lg:gap-6">
         <Logo />
-        <nav className="hidden items-center gap-1 md:flex">
+        <nav className="hidden items-center gap-1 lg:flex">
           {NAV.map(([k, label]) => (
             <a
               key={k}
               href={`#/${k}`}
-              className={`rounded-md px-2.5 py-1.5 text-sm transition ${route === k ? "bg-panel-2 text-fg" : "text-mute hover:text-fg"}`}
+              className={`rounded-md px-2 py-1.5 text-sm transition ${route === k ? "bg-panel-2 text-fg" : "text-mute hover:text-fg"}`}
             >
               {label}
             </a>
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-2">
+          <LiveBadge />
           <a
             href={REPO_URL}
             target="_blank"
@@ -143,7 +145,7 @@ function Header({ route }: { route: string }) {
           <select
             value={chain.id}
             onChange={(e) => setChain(CHAINS.find((c) => c.id === Number(e.target.value))!)}
-            className="rounded-lg border border-line-2 bg-panel px-2 py-1.5 text-xs text-fg"
+            className="max-w-32 rounded-lg border border-line-2 bg-panel px-2 py-1.5 text-xs text-fg sm:max-w-none"
             aria-label="Network"
           >
             {CHAINS.map((c) => (
@@ -165,14 +167,33 @@ function Header({ route }: { route: string }) {
           )}
         </div>
       </div>
-      <nav className="flex gap-1 overflow-x-auto border-t border-line px-3 py-1.5 md:hidden">
-        {NAV.map(([k, label]) => (
-          <a key={k} href={`#/${k}`} className={`shrink-0 rounded-md px-2.5 py-1 text-sm ${route === k ? "bg-panel-2 text-fg" : "text-mute"}`}>
-            {label}
-          </a>
-        ))}
-      </nav>
+      <MobileNav route={route} />
     </header>
+  );
+}
+
+/** Below lg the nav is a second header row: one swipeable line, no scrollbar, edges fade, the current page scrolled into view. */
+function MobileNav({ route }: { route: string }) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = ref.current;
+    const el = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    // Scroll only the nav strip (scrollIntoView could also move the page).
+    if (nav && el) nav.scrollLeft = el.offsetLeft - (nav.clientWidth - el.offsetWidth) / 2;
+  }, [route]);
+  return (
+    <nav ref={ref} aria-label="Sections" className="no-scrollbar fade-x flex gap-1 overflow-x-auto border-t border-line px-3 py-1.5 lg:hidden">
+      {NAV.map(([k, label]) => (
+        <a
+          key={k}
+          href={`#/${k}`}
+          aria-current={route === k ? "page" : undefined}
+          className={`shrink-0 rounded-md px-2.5 py-1 text-sm ${route === k ? "bg-panel-2 text-fg" : "text-mute"}`}
+        >
+          {label}
+        </a>
+      ))}
+    </nav>
   );
 }
 

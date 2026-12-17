@@ -46,7 +46,8 @@ export function Docs() {
           </p>
           <Card>
             <ul className="space-y-2 text-sm">
-              <li><span className="text-fg">QuantumRandomOracle</span> — committed quantum entropy, one value per request, refunds and slashing on timeout.</li>
+              <li><span className="text-fg">QuantumRandomOracle</span> — committed quantum entropy from up to several providers per request, mixed with a drand round; refunds and slashing on timeout.</li>
+              <li><span className="text-fg">DrandBeacon</span> — verifies League of Entropy drand rounds on chain (BN254 BLS signature, RFC 9380 hash-to-curve).</li>
               <li><span className="text-fg">QuantumComputeMarket</span> — escrowed circuit and QUBO jobs, bonded solvers, challenge window, program registry with royalties.</li>
               <li><span className="text-fg">QuantumVault / Factory</span> — smart accounts controlled by WOTS+ (M-of-N) with an SLH-DSA recovery key behind a timelock.</li>
               <li><span className="text-fg">SLHDSAVerifier</span> — FIPS 205 SLH-DSA-SHA2-128s verification on chain, using the SHA-256 precompile.</li>
@@ -61,21 +62,29 @@ export function Docs() {
 
         <Section id="randomness" title="Randomness oracle">
           <p>
-            A provider samples quantum hardware, builds a Merkle tree over N entropy values and calls{" "}
-            <code className="text-fg">commitBatch(root, N, source, evidence)</code> with a bond. Requests take the next free slot at request time, so the
-            value a request will get is fixed before anyone asks. Fulfilment reveals the value and a Merkle proof, and the final number mixes in your seed:
+            Anyone can be a provider. A provider samples quantum hardware, builds a Merkle tree over N entropy values and calls{" "}
+            <code className="text-fg">commitBatch(root, N, source, proofURI, evidence)</code> with a bond per slot. A request takes the next committed
+            slot from up to <code className="text-fg">maxSources</code> different providers (round-robin when more are active) and fixes the next drand
+            round, which has not been published yet. Each provider reveals its value with a Merkle proof; the reveal that completes the set also submits
+            the drand signature, which <code className="text-fg">DrandBeacon</code> checks on chain against the League of Entropy public key.
           </p>
-          <Code>{`randomness = keccak256(abi.encode(entropy, userSeed, requestId, chainid, oracle))`}</Code>
+          <Code>{`randomness = keccak256(abi.encode(drandValue, entropies[], userSeed, requestId, chainid, oracle))
+drandValue = sha256(signature of round)   // round = the first one after the request block`}</Code>
           <p>
             Two hardware modes. <span className="text-fg">Hadamard</span>: qubits prepared in |+⟩ and measured. <span className="text-fg">Random-circuit
             sampling (ibm-xeb)</span>: a 14-qubit, depth-10 random circuit derived from a recent block hash runs on the QPU; the node simulates it
-            classically and computes the linear cross-entropy benchmark (XEB) of the samples, rejecting batches below a threshold. The raw sample bits go
-            through a Toeplitz-hash extractor seeded by a later block hash. The batch evidence is a compact transcript with the IBM job id, circuit seed,
-            XEB score, extractor seed and bit counts; the node keeps the full samples for re-audit.
+            classically, computes the linear cross-entropy benchmark (XEB) of the samples and rejects batches below a threshold. The raw sample bits go
+            through a Toeplitz-hash extractor seeded by a later block hash. Every measured sample, both seeds and the device edges are published in the
+            commit transaction as <code className="text-fg">BatchEvidence</code>, so anyone can regenerate the circuit, recompute the XEB score, re-run the
+            extractor and rebuild the committed root. The Randomness page does this in your browser; <code className="text-fg">node/scripts/verify.ts</code>{" "}
+            does it from the command line.
           </p>
           <p>
-            A provider can withhold but not choose: a request left unfulfilled past the timeout is refunded and the batch bond for that slot goes to the
-            requester. The XEB score is evidence that the samples came from a device that ran the circuit, not a proof the chain can check.
+            Trust model. A provider cannot change a committed value, and cannot predict the drand round when it commits, so it cannot steer a result.
+            It can only withhold: after the timeout the request settles with the values that were revealed, and each missing provider's slot bond goes
+            to the requester (with nothing revealed, the fee is refunded). The result is unpredictable as long as the drand network or any one provider
+            is honest. What the chain cannot check is that a provider's samples came from a quantum computer rather than a classical simulator; at
+            14 qubits a laptop can simulate the circuit. The XEB score shows the samples match the circuit, not where they were measured.
           </p>
         </Section>
 
@@ -170,7 +179,8 @@ await wallet.writeContract({ address: market, abi, functionName: "postJob",
             <li>Unaudited, experimental software. Use small amounts.</li>
             <li>Hardware time comes from IBM Quantum's free Open Plan (limited minutes per month); jobs wait while backends are in maintenance or queued.</li>
             <li>The chain cannot verify that a result came from a quantum computer. Evidence is published; disputes go to the arbiter (currently the deployer).</li>
-            <li>Entropy providers are allowlisted by the oracle owner. Node registration is open, and the registry is informational.</li>
+            <li>Entropy providers are permissionless and bonded. Today one operator runs the only node, so the drand round is what keeps results unpredictable to that operator.</li>
+            <li>The drand verifier follows RFC 9380 and was tested against real evmnet rounds, but it has not been audited.</li>
             <li>WOTS+ keys are one-time: losing track of which key index was used can lock a slot. Back up seeds and set a recovery key.</li>
             <li>Chainlink equity feeds pause outside US market hours and report total-return value; the portfolio tool is an illustration, not advice.</li>
           </ul>

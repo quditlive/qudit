@@ -8,6 +8,7 @@ import streamAbi from "@shared/abi/QuantumStream.json";
 import registryAbi from "@shared/abi/NodeRegistry.json";
 import interferenceAbi from "@shared/abi/QuditInterference.json";
 import faucetAbi from "@shared/abi/QuditFaucet.json";
+import beaconAbi from "@shared/abi/DrandBeacon.json";
 
 export const ABI = {
   vault: vaultAbi as Abi,
@@ -19,6 +20,7 @@ export const ABI = {
   registry: registryAbi as Abi,
   interference: interferenceAbi as Abi,
   faucet: faucetAbi as Abi,
+  beacon: beaconAbi as Abi,
 };
 
 export type Deployment = {
@@ -30,6 +32,8 @@ export type Deployment = {
   /** Block the (possibly older, kept) oracle was deployed at. */
   oracleFromBlock?: string;
   QuantumRandomOracle: Address;
+  /** drand evmnet beacon (BLS verified on chain) that the v2 oracle mixes into every request. */
+  DrandBeacon?: Address;
   QuantumVaultFactory: Address;
   QuantumComputeMarket: Address;
   SLHDSAVerifier?: Address;

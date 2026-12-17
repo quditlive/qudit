@@ -49,3 +49,17 @@ input,
 select {
   outline: none;
 }
+
+/* Horizontal strips that scroll by swipe: no visible scrollbar. */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Fade the left and right edges so a cut-off item reads as "more this way". */
+.fade-x {
+  mask-image: linear-gradient(90deg, transparent 0, black 16px, black calc(100% - 24px), transparent 100%);
+}

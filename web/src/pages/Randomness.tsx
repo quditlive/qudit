@@ -1,75 +1,90 @@
 import { useCallback, useEffect, useState } from "react";
-import { decodeEventLog, decodeFunctionData, getAbiItem, toHex, type Address, type Hex } from "viem";
+import { decodeEventLog, decodeFunctionData, getAbiItem, toHex, type Abi, type Address, type Hex } from "viem";
 import { finalRandomness, leafOf, processProof } from "@shared/entropyTree";
+import { checkEvidence } from "@shared/evidence";
+import { fetchRound, roundTime } from "@shared/drand";
+import beaconAbi from "@shared/abi/DrandBeacon.json";
 import { Badge, Button, Card, Code, Field, Input, Mono, NotDeployed, PageHead, Stat, TxNote, type TxState } from "../components/ui";
 import { ABI, SOURCE_LABEL, oracleFromBlock } from "../lib/contracts";
 import { getLogsChunked } from "../lib/logs";
 import { useWallet } from "../lib/wallet";
 import { ago, errMsg, eth, fromDataUri, short } from "../lib/format";
 
+const BEACON_ABI = beaconAbi as Abi;
+
 type Req = {
   id: bigint;
   requester: Address;
   requestedAt: bigint;
-  batchId: number;
-  slot: number;
+  beaconRound: bigint;
+  sources: number;
+  revealed: number;
   fee: bigint;
   userSeed: Hex;
   randomness: bigint;
   settled: boolean;
 };
 type Batch = { id: number; provider: Address; root: Hex; size: number; used: number; source: number; bond: bigint; proofURI: string };
-type Verify = { ok: boolean; lines: string[] };
+type Check = { ok: boolean; lines: { ok?: boolean; text: string }[] };
+type Overview = { fee: bigint; timeout: bigint; available: bigint; maxSources: number; providers: number; requests: bigint; batches: bigint };
 
 const randomSeed = () => toHex(crypto.getRandomValues(new Uint8Array(32)));
 
 export function Randomness() {
   const { deployment, publicClient, getWalletClient, account, chain } = useWallet();
-  const [fee, setFee] = useState<bigint>();
-  const [timeout, setTimeoutS] = useState<bigint>(0n);
-  const [available, setAvailable] = useState<bigint>();
-  const [reqs, setReqs] = useState<Req[]>([]);
-  const [batches, setBatches] = useState<Batch[]>([]);
+  const [ov, setOv] = useState<Overview>();
+  const [loadErr, setLoadErr] = useState("");
+  const [reqs, setReqs] = useState<Req[]>();
+  const [batches, setBatches] = useState<Batch[]>();
   const [seed, setSeed] = useState<Hex>(randomSeed);
   const [tx, setTx] = useState<TxState>({ status: "idle" });
   const [mine, setMine] = useState<bigint>();
-  const [verified, setVerified] = useState<Record<string, Verify>>({});
+  const [checks, setChecks] = useState<Record<string, Check | "running">>({});
 
   const oracle = deployment?.QuantumRandomOracle;
+  const beacon = (deployment as { DrandBeacon?: Address } | undefined)?.DrandBeacon;
 
   const load = useCallback(async () => {
     if (!oracle) return;
     const o = { address: oracle, abi: ABI.oracle } as const;
-    const [f, t, a, rc, bc] = (await Promise.all([
-      publicClient.readContract({ ...o, functionName: "fee" }),
-      publicClient.readContract({ ...o, functionName: "timeout" }),
-      publicClient.readContract({ ...o, functionName: "availableSlots" }),
-      publicClient.readContract({ ...o, functionName: "requestCount" }),
-      publicClient.readContract({ ...o, functionName: "batchCount" }),
-    ])) as bigint[];
-    setFee(f);
-    setTimeoutS(t);
-    setAvailable(a);
-    const ids: bigint[] = [];
-    for (let i = rc - 1n; i >= 0n && ids.length < 15; i--) ids.push(i);
-    setReqs(await Promise.all(ids.map(async (id) => ({ id, ...((await publicClient.readContract({ ...o, functionName: "getRequest", args: [id] })) as any) }))));
-    const bids: number[] = [];
-    for (let i = Number(bc) - 1; i >= 0 && bids.length < 10; i--) bids.push(i);
-    setBatches(await Promise.all(bids.map(async (id) => ({ id, ...((await publicClient.readContract({ ...o, functionName: "getBatch", args: [BigInt(id)] })) as any) }))));
+    try {
+      const [fee, timeout, available, maxSources, providers, requests, batchCount] = (await Promise.all([
+        publicClient.readContract({ ...o, functionName: "fee" }),
+        publicClient.readContract({ ...o, functionName: "timeout" }),
+        publicClient.readContract({ ...o, functionName: "availableSlots" }),
+        publicClient.readContract({ ...o, functionName: "maxSources" }),
+        publicClient.readContract({ ...o, functionName: "activeProviders" }),
+        publicClient.readContract({ ...o, functionName: "requestCount" }),
+        publicClient.readContract({ ...o, functionName: "batchCount" }),
+      ])) as [bigint, bigint, bigint, number, Address[], bigint, bigint];
+      setOv({ fee, timeout, available, maxSources: Number(maxSources), providers: providers.length, requests, batches: batchCount });
+      const ids: bigint[] = [];
+      for (let i = requests - 1n; i >= 0n && ids.length < 15; i--) ids.push(i);
+      setReqs(await Promise.all(ids.map(async (id) => ({ id, ...((await publicClient.readContract({ ...o, functionName: "getRequest", args: [id] })) as any) }))));
+      const bids: number[] = [];
+      for (let i = Number(batchCount) - 1; i >= 0 && bids.length < 10; i--) bids.push(i);
+      setBatches(await Promise.all(bids.map(async (id) => ({ id, ...((await publicClient.readContract({ ...o, functionName: "getBatch", args: [BigInt(id)] })) as any) }))));
+      setLoadErr("");
+    } catch (e) {
+      setLoadErr(errMsg(e));
+    }
   }, [oracle, publicClient]);
 
   useEffect(() => {
-    load().catch(() => {});
-    const t = setInterval(() => load().catch(() => {}), 8000);
+    setOv(undefined);
+    setReqs(undefined);
+    setBatches(undefined);
+    load();
+    const t = setInterval(load, 8000);
     return () => clearInterval(t);
   }, [load]);
 
   const request = async () => {
-    if (!oracle || fee === undefined) return;
+    if (!oracle || !ov) return;
     setTx({ status: "pending", message: "Requesting randomness" });
     try {
       const wc = await getWalletClient();
-      const hash = await wc.writeContract({ address: oracle, abi: ABI.oracle, functionName: "requestRandomness", args: [seed, 0], value: fee, chain, account: wc.account });
+      const hash = await wc.writeContract({ address: oracle, abi: ABI.oracle, functionName: "requestRandomness", args: [seed, 0], value: ov.fee, chain, account: wc.account });
       setTx({ status: "pending", hash, message: "Requesting randomness" });
       const r = await publicClient.waitForTransactionReceipt({ hash });
       for (const log of r.logs) {
@@ -78,7 +93,7 @@ export function Randomness() {
           if (d.eventName === "RandomnessRequested") setMine((d.args as any).requestId);
         } catch {}
       }
-      setTx({ status: "done", hash, message: "Request confirmed. A provider will reveal the value shortly." });
+      setTx({ status: "done", hash, message: "Request confirmed. Providers reveal once the drand round is out, usually within seconds." });
       setSeed(randomSeed());
       load();
     } catch (e) {
@@ -86,65 +101,131 @@ export function Randomness() {
     }
   };
 
-  const refund = async (id: bigint) => {
-    setTx({ status: "pending", message: `Refund #${id}` });
+  const finalize = async (id: bigint) => {
+    setTx({ status: "pending", message: `Finalise #${id}` });
     try {
       const wc = await getWalletClient();
-      const hash = await wc.writeContract({ address: oracle!, abi: ABI.oracle, functionName: "refundExpired", args: [id], chain, account: wc.account });
+      const hash = await wc.writeContract({ address: oracle!, abi: ABI.oracle, functionName: "finalize", args: [id], chain, account: wc.account });
       await publicClient.waitForTransactionReceipt({ hash });
-      setTx({ status: "done", hash, message: `Refunded #${id}. Withdraw from the Network page.` });
+      setTx({ status: "done", hash, message: `Request #${id} settled. Any refund or slashed bond can be withdrawn on the Network page.` });
       load();
     } catch (e) {
       setTx({ status: "error", message: errMsg(e) });
     }
   };
 
-  /** Re-derive the randomness from public data: fulfil event, fulfil calldata (Merkle proof) and the batch root. */
-  const verify = async (r: Req) => {
-    const lines: string[] = [];
+  /** Re-derive a request's randomness from public data: reveal calldata (Merkle proofs), batch roots and the drand round. */
+  const verifyRequest = async (r: Req) => {
+    const key = `r${r.id}`;
+    setChecks((c) => ({ ...c, [key]: "running" }));
+    const lines: Check["lines"] = [];
+    let ok = true;
+    const add = (pass: boolean | undefined, text: string) => {
+      lines.push({ ok: pass, text });
+      if (pass === false) ok = false;
+    };
     try {
-      const event = getAbiItem({ abi: ABI.oracle, name: "RandomnessFulfilled" }) as any;
+      const o = { address: oracle!, abi: ABI.oracle } as const;
+      const draws = (await publicClient.readContract({ ...o, functionName: "getDraws", args: [r.id] })) as any[];
+      const event = getAbiItem({ abi: ABI.oracle, name: "EntropyRevealed" }) as any;
       const logs = await getLogsChunked(publicClient, { address: oracle!, event, args: { requestId: r.id } }, oracleFromBlock(deployment!));
-      if (!logs.length) throw new Error("fulfil event not found");
-      const entropy = (logs[0] as any).args.entropy as Hex;
-      lines.push(`entropy revealed: ${entropy}`);
-      const tx = await publicClient.getTransaction({ hash: logs[0].transactionHash! });
-      const call = decodeFunctionData({ abi: ABI.oracle, data: tx.input });
-      const proof = (call.args as any)[2] as Hex[];
-      const batch = batches.find((b) => b.id === r.batchId) ?? ({ ...((await publicClient.readContract({ address: oracle!, abi: ABI.oracle, functionName: "getBatch", args: [BigInt(r.batchId)] })) as any) } as Batch);
-      const root = processProof(leafOf(r.slot, entropy), proof);
-      const rootOk = root.toLowerCase() === batch.root.toLowerCase();
-      lines.push(`${rootOk ? "✓" : "✗"} value is leaf #${r.slot} of batch #${r.batchId}, committed before the request`);
-      const expect = finalRandomness(entropy, r.userSeed, r.id, BigInt(chain.id), oracle!);
-      const valueOk = expect === r.randomness;
-      lines.push(`${valueOk ? "✓" : "✗"} keccak(entropy, seed, id, chainId, oracle) matches the stored randomness`);
-      lines.push(`source: ${SOURCE_LABEL[batch.source]} · evidence: ${batch.proofURI || "none published"}`);
-      setVerified((v) => ({ ...v, [String(r.id)]: { ok: rootOk && valueOk, lines } }));
+      const entropies: Hex[] = [];
+      for (let i = 0; i < draws.length; i++) {
+        const d = draws[i];
+        if (!d.revealed) {
+          add(undefined, `source ${i + 1}: not revealed (its bond was slashed to you)`);
+          continue;
+        }
+        entropies.push(d.entropy);
+        const log = logs.find((l: any) => Number(l.args.index) === i);
+        const b = (await publicClient.readContract({ ...o, functionName: "getBatch", args: [BigInt(d.batchId)] })) as any;
+        if (!log) {
+          add(false, `source ${i + 1}: reveal event not found`);
+          continue;
+        }
+        const t = await publicClient.getTransaction({ hash: log.transactionHash! });
+        const call = decodeFunctionData({ abi: ABI.oracle, data: t.input });
+        const proof = (call.args as any)[3] as Hex[];
+        const rootOk = processProof(leafOf(Number(d.slot), d.entropy), proof).toLowerCase() === b.root.toLowerCase();
+        add(rootOk, `source ${i + 1}: value is leaf #${d.slot} of batch #${d.batchId} by ${short(b.provider)}, committed before the request`);
+      }
+      const round = await fetchRound(r.beaconRound);
+      const sigOk = (await publicClient.readContract({ address: beacon!, abi: BEACON_ABI, functionName: "verify", args: [r.beaconRound, round.signature] })) as boolean;
+      add(sigOk, `drand round ${r.beaconRound}: BLS signature checks against the League of Entropy key`);
+      const stored = (await publicClient.readContract({ address: beacon!, abi: BEACON_ABI, functionName: "valueOf", args: [r.beaconRound] })) as Hex;
+      add(stored.toLowerCase() === round.value.toLowerCase(), `beacon value on chain = sha256(signature)`);
+      const expect = finalRandomness(round.value, entropies, r.userSeed, r.id, BigInt(chain.id), oracle!);
+      add(expect === r.randomness, `keccak(beacon, ${entropies.length} quantum value${entropies.length === 1 ? "" : "s"}, your seed, id) = stored randomness`);
     } catch (e) {
-      setVerified((v) => ({ ...v, [String(r.id)]: { ok: false, lines: [...lines, `error: ${errMsg(e)}`] } }));
+      add(false, `error: ${errMsg(e)}`);
     }
+    setChecks((c) => ({ ...c, [key]: { ok, lines } }));
   };
 
-  const mineReq = mine !== undefined ? reqs.find((r) => r.id === mine) : undefined;
+  /** Recompute a batch from its on-chain samples: seeds, XEB score, Toeplitz output and Merkle root. */
+  const verifyBatch = async (b: Batch) => {
+    const key = `b${b.id}`;
+    setChecks((c) => ({ ...c, [key]: "running" }));
+    const lines: Check["lines"] = [];
+    let ok = true;
+    const add = (pass: boolean | undefined, text: string) => {
+      lines.push({ ok: pass, text });
+      if (pass === false) ok = false;
+    };
+    try {
+      const event = getAbiItem({ abi: ABI.oracle, name: "BatchEvidence" }) as any;
+      const logs = await getLogsChunked(publicClient, { address: oracle!, event, args: { batchId: BigInt(b.id) } }, oracleFromBlock(deployment!));
+      if (!logs.length) {
+        add(undefined, "no sample transcript was published with this batch");
+      } else {
+        const log: any = logs[0];
+        const c = checkEvidence(log.args.evidence as Hex, b.root);
+        const h = c.header;
+        add(undefined, `IBM ${h.backend} · job ${h.jobId} · ${h.numQubits} qubits × depth ${h.depth} · ${c.shots} samples published on chain`);
+        const [sb, xb] = await Promise.all([publicClient.getBlock({ blockNumber: BigInt(h.seedBlock) }), publicClient.getBlock({ blockNumber: BigInt(h.extractorSeedBlock) })]);
+        add(sb.hash === h.seed && xb.hash === h.extractorSeed, `circuit and extractor seeds are the hashes of blocks ${h.seedBlock} and ${h.extractorSeedBlock}`);
+        add(BigInt(h.extractorSeedBlock) <= log.blockNumber, `both seeds were fixed before the commit (block ${log.blockNumber})`);
+        add(c.xeb > 0.02, `linear XEB recomputed in your browser: ${c.xeb.toFixed(4)} (noiseless device ≈ ${c.idealXeb.toFixed(3)}, random guessing ≈ 0)`);
+        add(c.rootMatches, `Toeplitz extraction of the samples rebuilds the committed Merkle root`);
+      }
+    } catch (e) {
+      add(false, `error: ${errMsg(e)}`);
+    }
+    setChecks((c) => ({ ...c, [key]: { ok, lines } }));
+  };
+
+  const mineReq = mine !== undefined ? reqs?.find((r) => r.id === mine) : undefined;
   const now = BigInt(Math.floor(Date.now() / 1000));
 
   return (
     <div>
-      <PageHead kicker="02 · Randomness" title="Quantum randomness, verifiable on chain">
-        Providers measure qubits in batches and commit a Merkle root of the results before any request is assigned to them. Each request gets the
-        next unused value, mixed with your seed. Providers can't choose outcomes; if they stall, you're refunded from their bond.
+      <PageHead kicker="02 · Randomness" title="Quantum randomness that no single party controls">
+        Every request mixes committed entropy from up to {ov?.maxSources ?? "several"} independent quantum providers with a public drand round from the
+        League of Entropy, checked on chain with a BLS signature verification. Providers commit before any request exists, the drand round is published
+        after it, and every IBM batch puts its raw samples on chain so you can recompute it yourself.
       </PageHead>
 
       {!deployment ? (
         <NotDeployed />
       ) : (
         <>
-          <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Stat label="Fee per request" value={fee !== undefined ? `${eth(fee)} ETH` : "—"} />
-            <Stat label="Entropy slots ready" value={available?.toString() ?? "—"} />
-            <Stat label="Requests" value={reqs[0] ? String(reqs[0].id + 1n) : "0"} />
-            <Stat label="Refund after" value={timeout ? `${Number(timeout) / 60} min` : "—"} sub="if not fulfilled" />
+          {loadErr && (
+            <div className="mb-5 flex items-center gap-3 rounded-xl border border-bad/40 bg-bad/5 px-4 py-3 text-sm">
+              <span className="text-bad">Could not read the oracle on {chain.name}: {loadErr}</span>
+              <Button variant="ghost" className="ml-auto" onClick={load}>
+                Retry
+              </Button>
+            </div>
+          )}
+          <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-5">
+            <Stat label="Fee per request" value={ov ? `${eth(ov.fee)} ETH` : "—"} />
+            <Stat label="Entropy slots ready" value={ov?.available.toString() ?? "—"} />
+            <Stat label="Active providers" value={ov ? String(ov.providers) : "—"} sub={ov ? `up to ${ov.maxSources} per request` : undefined} />
+            <Stat label="Requests" value={ov?.requests.toString() ?? "—"} />
+            <Stat label="Timeout" value={ov ? `${Number(ov.timeout) / 60} min` : "—"} sub="then settle or refund" />
           </div>
+
+          <TrustModel />
 
           <div className="grid gap-5 lg:grid-cols-2">
             <Card title="Request a random number">
@@ -157,13 +238,15 @@ export function Randomness() {
                     </Button>
                   </div>
                 </Field>
-                <Button className="w-full" onClick={request} disabled={tx.status === "pending" || available === 0n}>
-                  {available === 0n ? "No entropy available right now" : account ? `Request · ${eth(fee)} ETH` : "Connect wallet & request"}
+                <Button className="w-full" onClick={request} disabled={tx.status === "pending" || !ov || ov.available === 0n}>
+                  {ov?.available === 0n ? "No entropy available right now" : account ? `Request · ${eth(ov?.fee)} ETH` : "Sign in & request"}
                 </Button>
                 <TxNote tx={tx} />
                 {mineReq && (
                   <div className="rounded-xl border border-line bg-ink p-4">
-                    <div className="text-xs uppercase tracking-wider text-mute">Request #{String(mineReq.id)}</div>
+                    <div className="text-xs uppercase tracking-wider text-mute">
+                      Request #{String(mineReq.id)} · {mineReq.sources} quantum source{mineReq.sources === 1 ? "" : "s"} + drand round {String(mineReq.beaconRound)}
+                    </div>
                     {mineReq.randomness ? (
                       <>
                         <Mono className="mt-2 block text-q">{toHex(mineReq.randomness, { size: 32 })}</Mono>
@@ -180,7 +263,11 @@ export function Randomness() {
                         </div>
                       </>
                     ) : (
-                      <div className="mt-2 text-sm text-mute">Waiting for the provider to reveal…</div>
+                      <div className="mt-2 text-sm text-mute">
+                        {Date.now() / 1000 < roundTime(mineReq.beaconRound)
+                          ? "Waiting for the drand round to be published…"
+                          : `Waiting for providers to reveal (${mineReq.revealed}/${mineReq.sources})…`}
+                      </div>
                     )}
                   </div>
                 )}
@@ -212,16 +299,16 @@ oracle.randomnessOf(id); // 0 while pending`}</Code>
                 <tr>
                   <th className="px-4 py-2.5 font-medium">#</th>
                   <th className="px-4 py-2.5 font-medium">Requester</th>
-                  <th className="px-4 py-2.5 font-medium">Batch / slot</th>
+                  <th className="px-4 py-2.5 font-medium">Sources</th>
                   <th className="px-4 py-2.5 font-medium">Status</th>
                   <th className="px-4 py-2.5 font-medium">Randomness</th>
                   <th className="px-4 py-2.5 font-medium" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {reqs.map((r) => {
-                  const expired = !r.settled && now >= r.requestedAt + timeout;
-                  const v = verified[String(r.id)];
+                {(reqs ?? []).map((r) => {
+                  const expired = !r.settled && ov !== undefined && now >= r.requestedAt + ov.timeout;
+                  const c = checks[`r${r.id}`];
                   return (
                     <tr key={String(r.id)} className="align-top">
                       <td className="px-4 py-3 font-mono">{String(r.id)}</td>
@@ -230,42 +317,42 @@ oracle.randomnessOf(id); // 0 while pending`}</Code>
                         <div className="text-dim">{ago(r.requestedAt)}</div>
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-mute">
-                        {r.batchId} / {r.slot}
+                        {r.revealed}/{r.sources} quantum
+                        <div className="text-dim">drand #{String(r.beaconRound)}</div>
                       </td>
                       <td className="px-4 py-3">
                         {r.randomness ? <Badge tone="ok">fulfilled</Badge> : r.settled ? <Badge tone="mute">refunded</Badge> : expired ? <Badge tone="bad">expired</Badge> : <Badge tone="warn">pending</Badge>}
                       </td>
-                      <td className="max-w-[280px] px-4 py-3">
+                      <td className="max-w-[320px] px-4 py-3">
                         {r.randomness ? <Mono className="text-fg/90">{toHex(r.randomness, { size: 32 })}</Mono> : <span className="text-dim">—</span>}
-                        {v && (
-                          <div className={`mt-2 space-y-0.5 text-xs ${v.ok ? "text-ok" : "text-bad"}`}>
-                            {v.lines.map((l) => (
-                              <div key={l} className="break-all">
-                                {l}
-                              </div>
-                            ))}
-                          </div>
-                        )}
+                        <CheckLines c={c} />
                       </td>
                       <td className="px-4 py-3 text-right">
                         {r.randomness > 0n && (
-                          <Button variant="ghost" onClick={() => verify(r)}>
-                            Verify
+                          <Button variant="ghost" onClick={() => verifyRequest(r)} disabled={c === "running"}>
+                            {c === "running" ? "Checking…" : "Verify"}
                           </Button>
                         )}
-                        {expired && account?.toLowerCase() === r.requester.toLowerCase() && (
-                          <Button variant="danger" onClick={() => refund(r.id)}>
-                            Refund
+                        {expired && (
+                          <Button variant="danger" onClick={() => finalize(r.id)}>
+                            Settle
                           </Button>
                         )}
                       </td>
                     </tr>
                   );
                 })}
-                {reqs.length === 0 && (
+                {reqs?.length === 0 && (
                   <tr>
                     <td colSpan={6} className="px-4 py-6 text-center text-dim">
-                      No requests yet.
+                      No requests on this oracle yet.
+                    </td>
+                  </tr>
+                )}
+                {reqs === undefined && (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-6 text-center text-dim">
+                      {loadErr ? "Could not load requests." : "Loading…"}
                     </td>
                   </tr>
                 )}
@@ -275,42 +362,81 @@ oracle.randomnessOf(id); // 0 while pending`}</Code>
 
           <h2 className="mb-4 mt-10 text-lg font-semibold">Committed entropy batches</h2>
           <div className="grid gap-3 md:grid-cols-2">
-            {batches.map((b) => (
-              <Card key={b.id}>
-                <div className="flex items-center gap-3">
-                  <span className="font-mono text-sm">Batch #{b.id}</span>
-                  <Badge tone="q">{SOURCE_LABEL[b.source] ?? "unknown"}</Badge>
-                  <span className="ml-auto text-xs text-mute">
-                    {b.used}/{b.size} used
-                  </span>
-                </div>
-                <div className="mt-3 space-y-1 text-xs text-mute">
-                  <div>
-                    Provider <Mono className="text-fg">{short(b.provider, 6)}</Mono> · bond left {eth(b.bond)} ETH
+            {(batches ?? []).map((b) => {
+              const c = checks[`b${b.id}`];
+              return (
+                <Card key={b.id}>
+                  <div className="flex items-center gap-3">
+                    <span className="font-mono text-sm">Batch #{b.id}</span>
+                    <Badge tone="q">{SOURCE_LABEL[b.source] ?? "unknown"}</Badge>
+                    <span className="ml-auto text-xs text-mute">
+                      {b.used}/{b.size} used
+                    </span>
                   </div>
-                  <div>
-                    Root <Mono>{b.root}</Mono>
+                  <div className="mt-3 space-y-1 text-xs text-mute">
+                    <div>
+                      Provider <Mono className="text-fg">{short(b.provider, 6)}</Mono> · bond left {eth(b.bond)} ETH
+                    </div>
+                    <div className="break-all">
+                      Root <Mono>{b.root}</Mono>
+                    </div>
+                    <div className="break-all">
+                      Source: <Mono>{b.proofURI || "—"}</Mono>
+                    </div>
                   </div>
-                  <XebTranscript uri={b.proofURI} />
-                  <div className="break-all">
-                    Evidence:{" "}
-                    {b.proofURI.startsWith("http") ? (
-                      <a href={b.proofURI} target="_blank" rel="noreferrer" className="text-q underline decoration-dotted">
-                        {b.proofURI}
-                      </a>
-                    ) : (
-                      <Mono>{b.proofURI || "—"}</Mono>
-                    )}
-                  </div>
-                </div>
-              </Card>
-            ))}
-            {batches.length === 0 && <p className="text-sm text-dim">No batches committed yet.</p>}
+                  {b.proofURI.startsWith("ibm-xeb:") && (
+                    <div className="mt-3">
+                      <Button variant="ghost" onClick={() => verifyBatch(b)} disabled={c === "running"}>
+                        {c === "running" ? "Recomputing…" : "Recompute from on-chain samples"}
+                      </Button>
+                      <CheckLines c={c} />
+                    </div>
+                  )}
+                </Card>
+              );
+            })}
+            {batches?.length === 0 && <p className="text-sm text-dim">No batches committed to this oracle yet.</p>}
+            {batches === undefined && <p className="text-sm text-dim">{loadErr ? "Could not load batches." : "Loading…"}</p>}
           </div>
 
-          <QuantumArt available={available} />
+          <QuantumArt available={ov?.available} />
         </>
       )}
+    </div>
+  );
+}
+
+function CheckLines({ c }: { c?: Check | "running" }) {
+  if (!c || c === "running") return null;
+  return (
+    <div className="mt-2 space-y-0.5 text-xs">
+      {c.lines.map((l, i) => (
+        <div key={i} className={`break-all ${l.ok === true ? "text-ok" : l.ok === false ? "text-bad" : "text-mute"}`}>
+          {l.ok === true ? "✓ " : l.ok === false ? "✗ " : "· "}
+          {l.text}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TrustModel() {
+  return (
+    <div className="mb-6 grid gap-3 md:grid-cols-3">
+      {[
+        ["1 · Committed first", "Providers measure quantum hardware and commit a Merkle root of the values, with a bond, before any request can use them. They cannot change a value later."],
+        ["2 · Mixed with drand", "Each request is tied to a drand round that did not exist yet. The oracle checks the round's BLS signature on chain, so no provider can predict the result."],
+        ["3 · Re-checkable", "IBM batches publish every measured sample on chain. Anyone can recompute the XEB score and the committed values; withholding providers lose their bond."],
+      ].map(([t, d]) => (
+        <div key={t} className="rounded-xl border border-line bg-panel p-4">
+          <div className="text-sm font-medium text-fg">{t}</div>
+          <p className="mt-1 text-xs leading-relaxed text-mute">{d}</p>
+        </div>
+      ))}
+      <p className="text-xs text-dim md:col-span-3">
+        What cannot be proven on chain: that a provider's samples came from a quantum computer rather than a classical simulator. That is why the
+        result also depends on drand and on every other provider: it stays unpredictable as long as the drand network or any one provider is honest.
+      </p>
     </div>
   );
 }
@@ -456,7 +582,7 @@ function QuantumArt({ available }: { available?: bigint }) {
               </p>
               <div className="flex flex-col items-stretch gap-2 md:w-56">
                 <Button onClick={mint} disabled={tx.status === "pending" || price === undefined || available === 0n}>
-                  {available === 0n ? "No entropy available right now" : account ? `Mint · ${eth(price)} ETH` : "Connect wallet & mint"}
+                  {available === 0n ? "No entropy available right now" : account ? `Mint · ${eth(price)} ETH` : "Sign in & mint"}
                 </Button>
                 <span className="text-center text-xs text-dim">price = oracle fee, paid to the oracle</span>
               </div>
@@ -479,7 +605,14 @@ function QuantumArt({ available }: { available?: bigint }) {
             >
               My tokens
             </button>
-            {err && <span className="ml-auto text-xs text-bad">{err}</span>}
+            {err && (
+              <span className="ml-auto flex items-center gap-2 text-xs text-bad">
+                {err}
+                <button className="underline" onClick={() => load().then(() => setErr("")).catch((e) => setErr(errMsg(e)))}>
+                  Retry
+                </button>
+              </span>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
@@ -502,7 +635,7 @@ function QuantumArt({ available }: { available?: bigint }) {
           </div>
           {list.length === 0 && (
             <p className="text-sm text-dim">
-              {mineOnly ? (mineIds === undefined ? "Looking up your tokens…" : "You don't own any Qudit Interference tokens yet.") : supply === 0n ? "Nothing minted yet." : "Loading…"}
+              {mineOnly ? (mineIds === undefined ? "Looking up your tokens…" : "You don't own any Qudit Interference tokens yet.") : supply === 0n ? "Nothing minted yet." : err ? "Could not load tokens." : "Loading…"}
             </p>
           )}
           {!mineOnly && supply !== undefined && BigInt(tokens.length) < supply && tokens.length >= shown && (
@@ -515,57 +648,5 @@ function QuantumArt({ available }: { available?: bigint }) {
         </div>
       )}
     </>
-  );
-}
-
-type Transcript = {
-  backend: string;
-  jobId: string;
-  seed: string;
-  extractorSeed?: string;
-  numQubits: number;
-  depth: number;
-  shots: number;
-  xeb: number;
-  idealXeb?: number;
-  extractor: string;
-  hMinPerBit?: number;
-  rawBits: number;
-  outBits: number;
-  physicalQubits?: number[];
-};
-
-/** Random-circuit-sampling transcript committed with ibm-xeb batches ("ibm-xeb:" + JSON). */
-function XebTranscript({ uri }: { uri: string }) {
-  if (!uri.startsWith("ibm-xeb:")) return null;
-  let t: Transcript;
-  try {
-    t = JSON.parse(uri.slice("ibm-xeb:".length));
-  } catch {
-    return null;
-  }
-  const rows: [string, string][] = [
-    ["Backend / IBM job", `${t.backend} · ${t.jobId}`],
-    ["Circuit", `${t.numQubits} qubits × depth ${t.depth}, ${t.shots} shots, seed ${t.seed.slice(0, 18)}…`],
-    ["Linear XEB", `${t.xeb.toFixed(4)}${t.idealXeb !== undefined ? ` (noiseless device: ${t.idealXeb.toFixed(3)})` : ""}`],
-    ["Extractor", `${t.extractor}: ${t.rawBits} raw bits → ${t.outBits} output bits${t.hMinPerBit ? `, assumed min-entropy ${t.hMinPerBit.toFixed(3)}/bit` : ""}`],
-  ];
-  if (t.physicalQubits) rows.push(["Physical qubits", t.physicalQubits.join(", ")]);
-  return (
-    <div className="my-2 rounded-lg border border-q/25 bg-q/5 p-3">
-      <div className="mb-1.5 font-mono text-[11px] uppercase tracking-wider text-q">Random-circuit sampling transcript</div>
-      <dl className="grid gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr]">
-        {rows.map(([k, v]) => (
-          <div key={k} className="contents">
-            <dt className="text-dim">{k}</dt>
-            <dd className="break-all font-mono text-fg/90">{v}</dd>
-          </div>
-        ))}
-      </dl>
-      <p className="mt-2 text-[11px] text-dim">
-        XEB above 0 means the samples correlate with the circuit's ideal output, which a classical guesser without the circuit cannot fake cheaply. It
-        is evidence published with the batch, not a proof checked on chain.
-      </p>
-    </div>
   );
 }

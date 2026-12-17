@@ -4,6 +4,7 @@ import { Button, Card, Field, Input, PageHead, Stat, TxNote, type TxState } from
 import { ABI, deploymentFor } from "../lib/contracts";
 import { explorerAddress, rhTestnet } from "../lib/chains";
 import { useWallet } from "../lib/wallet";
+import { ReadError } from "../components/Live";
 import { errMsg, eth } from "../lib/format";
 
 const LINK_BASE = "inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition";
@@ -31,6 +32,8 @@ export function Faucet() {
   const { chain, setChain, publicClient, deployment, account, getWalletClient, connect, hasWallet } = useWallet();
   const [st, setSt] = useState<State>();
   const [err, setErr] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [lastErr, setLastErr] = useState("");
   const [to, setTo] = useState("");
   const [last, setLast] = useState<bigint>();
   const [tx, setTx] = useState<TxState>({ status: "idle" });
@@ -43,8 +46,19 @@ export function Faucet() {
     if (account && !to) setTo(account);
   }, [account]);
 
+  // Numbers from one network must not show under another.
+  useEffect(() => {
+    setSt(undefined);
+    setErr("");
+    setLoading(true);
+  }, [faucet, publicClient]);
+
   const load = useCallback(async () => {
-    if (!faucet) return setSt(undefined);
+    if (!faucet) {
+      setSt(undefined);
+      setLoading(false);
+      return;
+    }
     const f = { address: faucet, abi: ABI.faucet } as const;
     const block = await publicClient.getBlock();
     const day = block.timestamp / 86400n;
@@ -59,22 +73,32 @@ export function Faucet() {
     setErr("");
   }, [faucet, publicClient]);
 
+  const refresh = useCallback(() => {
+    setLoading(true);
+    return load()
+      .catch((e) => setErr(errMsg(e)))
+      .finally(() => setLoading(false));
+  }, [load]);
+
   useEffect(() => {
-    load().catch((e) => setErr(errMsg(e)));
-    const t = setInterval(() => load().catch(() => {}), 20000);
+    refresh();
+    const t = setInterval(refresh, 20000);
     return () => clearInterval(t);
-  }, [load, tx.status]);
+  }, [refresh, tx.status]);
 
   const valid = isAddress(to.trim(), { strict: false });
   useEffect(() => {
     setLast(undefined);
+    setLastErr("");
     if (!faucet || !valid) return;
     publicClient
       .readContract({ address: faucet, abi: ABI.faucet, functionName: "lastDrip", args: [to.trim() as Address] })
       .then((v) => setLast(v as bigint))
-      .catch(() => {});
+      .catch((e) => setLastErr(errMsg(e)));
   }, [faucet, to, valid, publicClient, tx.status]);
 
+  // While loading show a placeholder; after a failed read show a dash, never a made-up 0.
+  const blank = loading && !err ? <span className="inline-block h-5 w-16 animate-pulse rounded bg-line-2 align-middle" /> : "—";
   const nextAt = st && last ? last + st.cooldown : 0n;
   const waiting = !!st && !!last && st.now < nextAt;
   const capped = !!st && st.today >= st.cap;
@@ -121,12 +145,12 @@ export function Faucet() {
       ) : (
         <div className="space-y-5">
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Stat label="Per drip" value={st ? `${eth(st.amount)} ETH` : "—"} />
-            <Stat label="Cooldown" value={st ? fmtDuration(Number(st.cooldown)) : "—"} sub="per address" />
-            <Stat label="Drips today" value={st ? `${st.today} / ${st.cap}` : "—"} sub="UTC day, all addresses" />
-            <Stat label="Faucet balance" value={st ? `${eth(st.balance, 4)} ETH` : "—"} sub={st && st.amount > 0n ? `${st.balance / st.amount} drips left` : undefined} />
+            <Stat label="Per drip" value={st ? `${eth(st.amount)} ETH` : blank} />
+            <Stat label="Cooldown" value={st ? fmtDuration(Number(st.cooldown)) : blank} sub="per address" />
+            <Stat label="Drips today" value={st ? `${st.today} / ${st.cap}` : blank} sub="UTC day, all addresses" />
+            <Stat label="Faucet balance" value={st ? `${eth(st.balance, 4)} ETH` : blank} sub={st && st.amount > 0n ? `${st.balance / st.amount} drips left` : undefined} />
           </div>
-          {err && <p className="text-sm text-bad">{err}</p>}
+          {err && <ReadError error={err} onRetry={refresh} stale={!!st} />}
 
           <div className="grid gap-5 lg:grid-cols-2">
             <Card title="Request a drip">
@@ -140,6 +164,7 @@ export function Faucet() {
                     This address got a drip recently. Next drip possible in {fmtDuration(Number(nextAt - st.now))} ({new Date(Number(nextAt) * 1000).toLocaleString()}).
                   </p>
                 )}
+                {lastErr && valid && <p className="text-xs text-bad">Could not check this address's cooldown: {lastErr}</p>}
                 {capped && <p className="text-xs text-warn">Today's cap is reached. It resets at 00:00 UTC.</p>}
                 {empty && <p className="text-xs text-warn">The faucet is empty right now. Try the official faucet below.</p>}
                 <Button className="w-full" onClick={drip} disabled={!valid || waiting || capped || empty || !st || tx.status === "pending"}>

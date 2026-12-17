@@ -1,13 +1,19 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { PrivyProvider, usePrivy, useWallets } from "@privy-io/react-auth";
 import {
+  BaseError,
+  HttpRequestError,
+  TimeoutError,
   createPublicClient,
   createWalletClient,
   custom,
+  fallback,
   http,
   numberToHex,
+  shouldThrow,
   type Address,
   type PublicClient,
+  type Transport,
   type WalletClient,
 } from "viem";
 import { CHAINS, rhMainnet, type SupportedChain } from "./chains";
@@ -40,12 +46,49 @@ const Ctx = createContext<WalletState | null>(null);
 /** Public Privy app id (safe to ship to the browser). Without it the site falls back to browser-extension wallets. */
 const PRIVY_APP_ID = import.meta.env.VITE_PRIVY_APP_ID as string | undefined;
 
+/**
+ * Extra public RPCs, tried only when the chain's own RPC cannot be reached (network error, timeout, HTTP error).
+ * Each was checked on 2026-12-17 with eth_chainId, eth_blockNumber and eth_call against the oracle, and answers
+ * `access-control-allow-origin: *`. Neither serves wide eth_getLogs ranges on its free tier (publicnode wants a
+ * token for archive logs, drpc caps ranges at 100 blocks), so log queries stay on the chain's own RPC.
+ * drpc's free tier rejects JSON-RPC batches, so it runs unbatched.
+ */
+const FALLBACK_RPCS: Record<number, { url: string; batch: boolean }[]> = {
+  4663: [
+    { url: "https://robinhood-rpc.publicnode.com", batch: true },
+    { url: "https://robinhood.drpc.org", batch: false },
+  ],
+  46630: [{ url: "https://robinhood-testnet.drpc.org", batch: false }],
+};
+
+const RPC_RETRY = { retryCount: 3, retryDelay: 400 } as const;
+const RPC_TIMEOUT = 15_000;
+
+/** Move on to the next RPC only when this one could not be reached; JSON-RPC answers (reverts, bad params, range limits) are final. */
+function unreachable(err: Error) {
+  if (shouldThrow(err)) return false;
+  return err instanceof BaseError && !!err.walk((e) => e instanceof HttpRequestError || e instanceof TimeoutError);
+}
+
+function publicTransport(chain: SupportedChain): Transport {
+  const url = chain.rpcUrls.default.http[0];
+  const extra = FALLBACK_RPCS[chain.id] ?? [];
+  if (!extra.length) return http(url, { ...RPC_RETRY, batch: true, timeout: RPC_TIMEOUT });
+  return fallback(
+    [
+      http(url, { batch: true, timeout: RPC_TIMEOUT }),
+      ...extra.map((r) => http(r.url, { batch: r.batch, timeout: RPC_TIMEOUT, methods: { exclude: ["eth_getLogs"] } })),
+    ],
+    { ...RPC_RETRY, shouldThrow: (e) => !unreachable(e) },
+  );
+}
+
 function useChainState() {
   const [chain, setChainState] = useState<SupportedChain>(() => {
     const saved = Number(localStorage.getItem("qudit.chain"));
     return CHAINS.find((c) => c.id === saved) ?? rhMainnet;
   });
-  const publicClient = useMemo(() => createPublicClient({ chain, transport: http() }) as PublicClient, [chain]);
+  const publicClient = useMemo(() => createPublicClient({ chain, transport: publicTransport(chain) }) as PublicClient, [chain]);
   const setChain = useCallback((c: SupportedChain) => {
     localStorage.setItem("qudit.chain", String(c.id));
     setChainState(c);

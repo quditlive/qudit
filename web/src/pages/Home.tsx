@@ -1,4 +1,7 @@
 import { Waves } from "../components/Waves";
+import { BellDemo } from "../components/BellDemo";
+import { HeroLive } from "../components/HeroLive";
+import { ReadError } from "../components/Live";
 import { Code } from "../components/ui";
 import { useStats } from "../lib/useStats";
 import { useWallet } from "../lib/wallet";
@@ -16,8 +19,8 @@ const MODULES = [
     href: "#/random",
     kicker: "02 · Randomness",
     title: "Quantum randomness for any contract",
-    body: "Robinhood Chain has no VRF. Providers sample random circuits on a QPU, score them with cross-entropy benchmarking, extract with a Toeplitz hash, and commit a Merkle root before any request exists.",
-    points: ["One call: requestRandomness()", "XEB-audited batches, Merkle reveal, slashing", "On-chain art minted from quantum randomness"],
+    body: "Robinhood Chain has no VRF. Each request combines committed quantum entropy from several independent providers with a drand (League of Entropy) beacon round whose BLS signature is checked on chain. Every IBM batch publishes its raw samples on chain, so anyone can recompute its XEB score and the committed values.",
+    points: ["One call: requestRandomness()", "Quantum entropy + drand, verified on chain", "XEB samples public, anyone can re-check"],
   },
   {
     href: "#/vault",
@@ -57,45 +60,74 @@ export function Home() {
       <section className="relative overflow-hidden border-b border-line">
         <div className="grid-bg absolute inset-0" />
         <Waves className="absolute inset-0 h-full w-full opacity-70" />
-        <div className="relative mx-auto max-w-6xl px-5 pb-24 pt-24 md:pt-32">
-          <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-line-2 bg-ink/70 px-3 py-1 font-mono text-xs text-mute">
-            <span className="h-1.5 w-1.5 rounded-full bg-q" /> Built on Robinhood Chain
+        <div className="relative mx-auto grid max-w-6xl items-center gap-12 px-5 pb-20 pt-20 md:pt-28 lg:grid-cols-[1.35fr_1fr]">
+          <div>
+            <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-line-2 bg-ink/70 px-3 py-1 font-mono text-xs text-mute">
+              <span className="h-1.5 w-1.5 rounded-full bg-q" /> Built on Robinhood Chain
+            </div>
+            <h1 className="max-w-3xl text-5xl font-semibold leading-[1.05] tracking-tight md:text-7xl lg:text-6xl xl:text-7xl">
+              The <span className="grad-text">quantum layer</span> for Robinhood Chain.
+            </h1>
+            <p className="mt-6 max-w-xl text-lg leading-relaxed text-mute">
+              Run circuits and optimisation on quantum hardware, pull publicly checkable quantum randomness into any contract, and hold, swap and stream your
+              stock tokens under post-quantum keys. One protocol, settled on chain.
+            </p>
+            <div className="mt-9 flex flex-wrap gap-3">
+              <a href="#/compute" className="rounded-lg bg-q px-5 py-2.5 text-sm font-medium text-ink hover:brightness-110">
+                Run a circuit
+              </a>
+              <a href="#/vault" className="rounded-lg border border-line-2 bg-ink/60 px-5 py-2.5 text-sm font-medium text-fg hover:border-mute">
+                Open a quantum vault
+              </a>
+            </div>
           </div>
-          <h1 className="max-w-3xl text-5xl font-semibold leading-[1.05] tracking-tight md:text-7xl">
-            The <span className="grad-text">quantum layer</span> for Robinhood Chain.
-          </h1>
-          <p className="mt-6 max-w-xl text-lg leading-relaxed text-mute">
-            Run circuits and optimisation on quantum hardware, pull audited quantum randomness into any contract, and hold, swap and stream your
-            stock tokens under post-quantum keys. One protocol, settled on chain.
-          </p>
-          <div className="mt-9 flex flex-wrap gap-3">
-            <a href="#/compute" className="rounded-lg bg-q px-5 py-2.5 text-sm font-medium text-ink hover:brightness-110">
-              Run a circuit
-            </a>
-            <a href="#/vault" className="rounded-lg border border-line-2 bg-ink/60 px-5 py-2.5 text-sm font-medium text-fg hover:border-mute">
-              Open a quantum vault
-            </a>
-          </div>
+          <HeroLive />
         </div>
       </section>
 
       <section className="border-b border-line bg-panel/40">
-        <div className="mx-auto grid max-w-6xl grid-cols-2 divide-line px-5 md:grid-cols-4 md:divide-x">
+        <div className="mx-auto grid max-w-6xl grid-cols-2 px-5 md:grid-cols-3 lg:grid-cols-6">
           {[
             ["Randomness requests", s.requests?.toString()],
             ["Entropy slots ready", s.available?.toString()],
+            ["Entropy providers", s.activeProviders?.toString(), "with free committed slots"],
+            ["Max sources / request", s.maxSources?.toString(), "quantum, plus one drand round"],
             ["Quantum jobs", s.jobs?.toString()],
             ["Randomness fee", s.fee !== undefined ? `${eth(s.fee)} ETH` : undefined],
-          ].map(([k, v]) => (
-            <div key={k} className="px-4 py-5 md:px-6">
+          ].map(([k, v, sub]) => (
+            <div key={k} className="px-3 py-5 md:px-4">
               <div className="text-xs uppercase tracking-wider text-dim">{k}</div>
-              <div className="mt-1 font-mono text-2xl text-fg">{v ?? "—"}</div>
+              <div className={`mt-1 font-mono text-2xl ${s.error ? "text-mute" : "text-fg"}`}>
+                {v ?? (s.loading && !s.error ? <span className="inline-block h-6 w-16 animate-pulse rounded bg-line-2 align-middle" /> : "—")}
+              </div>
+              {sub && <div className="mt-0.5 text-[11px] text-dim">{sub}</div>}
             </div>
           ))}
         </div>
         <div className="mx-auto max-w-6xl px-5 pb-3 text-xs text-dim">
-          {deployment ? `Live from ${chain.name}.` : `Not deployed on ${chain.name} yet — counters show once contracts are live.`}
+          {!deployment ? (
+            `Not deployed on ${chain.name} yet. Counters show once contracts are live.`
+          ) : s.error ? (
+            <ReadError error={s.error} onRetry={s.retry} stale={s.updatedAt !== undefined} />
+          ) : s.updatedAt ? (
+            `Live from ${chain.name}, read at ${new Date(s.updatedAt).toLocaleTimeString()}.`
+          ) : (
+            `Reading ${chain.name}…`
+          )}
         </div>
+      </section>
+
+      <section className="mx-auto max-w-6xl px-5 pt-16">
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <div className="font-mono text-xs uppercase tracking-[0.2em] text-q">Quantum circuits in your browser</div>
+            <h2 className="mt-2 text-2xl font-semibold tracking-tight">Entangle two qubits, right here.</h2>
+          </div>
+          <a href="#/compute" className="text-sm text-q hover:underline">
+            Open the full playground →
+          </a>
+        </div>
+        <BellDemo />
       </section>
 
       <section className="mx-auto max-w-6xl px-5 pt-20">
@@ -104,7 +136,9 @@ export function Home() {
             <a key={m.href} href={m.href} className="group flex flex-col rounded-2xl border border-line bg-panel p-6 transition hover:border-q/40">
               <div className="font-mono text-xs text-q">{m.kicker}</div>
               <h2 className="mt-3 text-xl font-semibold tracking-tight">{m.title}</h2>
-              <p className="mt-3 text-sm leading-relaxed text-mute">{m.body}</p>
+              <p className="mt-3 text-sm leading-relaxed text-mute">
+                {s.maxSources !== undefined ? m.body.replace("from several independent", `from up to ${s.maxSources} independent`) : m.body}
+              </p>
               <ul className="mt-5 space-y-1.5 text-sm text-fg/90">
                 {m.points.map((p) => (
                   <li key={p} className="flex gap-2">
@@ -184,8 +218,8 @@ contract Raffle {
               </tr>
               <tr>
                 <td className="px-5 py-4 text-fg">Randomness</td>
-                <td className="px-5 py-4 text-mute">Values committed before requests, Merkle reveal, slashing on timeout</td>
-                <td className="px-5 py-4 text-mute">That a batch came from a QPU: the transcript publishes the IBM job id, circuit seed and XEB score; IBM job details are visible to the operator</td>
+                <td className="px-5 py-4 text-mute">Values committed before requests, Merkle reveal, drand round checked by BLS signature, slashing on timeout</td>
+                <td className="px-5 py-4 text-mute">That a batch came from a QPU. Its raw samples, circuit seed and IBM job id are published on chain, so anyone can recompute the XEB score and the committed values; the IBM job itself is visible only to the operator</td>
               </tr>
               <tr>
                 <td className="px-5 py-4 text-fg">Compute</td>
