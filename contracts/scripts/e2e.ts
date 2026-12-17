@@ -17,10 +17,11 @@ import { PRESETS, parseQasm, toQasm3 } from "../../shared/qsim.ts";
 const NETS = {
   local: { id: 31337, rpc: "http://127.0.0.1:8545", key: "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a", reward: "0.01", vaultFund: "1", vaultSend: "0.1" },
   testnet: { id: 46630, rpc: "https://rpc.testnet.chain.robinhood.com", key: process.env.DEPLOYER_PRIVATE_KEY, reward: "0.0001", vaultFund: "0.0002", vaultSend: "0.00005" },
+  mainnet: { id: 4663, rpc: "https://rpc.mainnet.chain.robinhood.com", key: process.env.DEPLOYER_PRIVATE_KEY, reward: "0.00002", vaultFund: "0.00002", vaultSend: "0.000005" },
 } as const;
 const netName = (process.argv[2] ?? "local") as keyof typeof NETS;
 const net = NETS[netName];
-if (!net?.key) throw new Error("usage: e2e.ts local|testnet (testnet needs DEPLOYER_PRIVATE_KEY)");
+if (!net?.key) throw new Error("usage: e2e.ts local|testnet|mainnet (testnet/mainnet need DEPLOYER_PRIVATE_KEY)");
 
 const shared = path.resolve(import.meta.dirname, "..", "..", "shared");
 const dep = JSON.parse(fs.readFileSync(path.join(shared, "deployments", `${net.id}.json`), "utf8"));

@@ -66,6 +66,11 @@ Every transaction below can be checked on the explorers. IBM job ids are recorde
 |---|---|---|
 | Entropy batch #0: 64 slots, 100 qubits × 328 shots | mainnet | IBM job `dchaajoo52fc738587l0` on `ibm_kingston`; commit tx `0x92c6e6b87c9ebd849712b86d89ba64defd5bcb45e004486a77c9fe5c1535ebb3` |
 | Randomness request #0, fulfilled and recomputed off chain | mainnet | request `0x1f14a2d66d6c793dc812df2c8888209b6ed0159fa8b8bac311044a4dc5e94c6d`, fulfil `0x2ef0b78cf266a18120152a3f3d131294826c8fcd5f6ed0d835dba0f530e9227d` |
+| Bell-state job #0 on the v2 market: 1000 shots, counts `00:491 11:493 10:6 01:10` | mainnet | IBM job `dchrhpsf4m3s73cccma0` on `ibm_kingston`, physical qubits 88 and 89 |
+| QAOA job #1: 4-variable ring QUBO, best `1010` at energy -2 (the optimum), 31.1% of shots | mainnet | IBM job `dchri163bgfs73dmjvrg` on `ibm_kingston` |
+| 2-of-2 WOTS+ vault executions (v2) | mainnet | `0x848e86e10badcba8b78c0d463b8870fdda43c74aa1dfc4f7d9e434013d05a72a`, `0x5d4ef018fb6a7d80d54640a1e7ede3398ca3ce3585f2f31010052a532c73d963` |
+| SLH-DSA recovery verified on chain (1,150,689 gas) | mainnet | `0x335d60152c2192a23bab5d003516c78f3a9b35e4c910c00edc93e731819a56ea` |
+| HTLC claim, offer escrow and cancel, mid-stream withdrawal, Interference NFT #0 observed | mainnet | swap lock #0, offer #0, stream #0, token #0 |
 | Entropy batch #0 | testnet | IBM job `dch5dcqsm80s73dt6880` on `ibm_fez` |
 | Bell-state job #0: 1000 shots, counts `00:497 11:482 10:12 01:9` | testnet | IBM job `dch5e3asm80s73dt6a40` on `ibm_fez`, physical qubits 22 and 23, 1 CZ; result tx `0x70c25cb4e5828c1076289913c0e0b4d6516edace2ea8c31d5139e0839d7460e9` |
 | Two vault executions with Lamport keys #0 and #1 | testnet | `0xa659896d8bdcd44b60dd6e1f977bad330af610f01f52afd7e836e3f3c268883c`, `0xc5cc689bd6f0d1e12d8d8c7df8d792a7edbbafcf37f0576f2e73022d7493a55a` |
@@ -74,7 +79,7 @@ Every transaction below can be checked on the explorers. IBM job ids are recorde
 | Bell-state job #0 on the v2 market: 1000 shots, counts `00:484 11:440 10:70 01:6` | testnet | IBM job `dchi7bks3rfc73b85f20` on `ibm_kingston`, physical qubits 147 and 148 |
 | QAOA job #1: 4-variable ring QUBO, best `1010` at energy -2 (the optimum), 30.3% of shots | testnet | IBM job `dchi7ipkg2os73ei5j70` on `ibm_kingston` |
 
-The `01`/`10` outcomes in the Bell jobs (2.1% on `ibm_fez`, 7.6% on `ibm_kingston`) are real device noise: gate error, readout error and crosstalk. An ideal simulator would return exactly zero.
+The `01`/`10` outcomes in the Bell jobs (1.6% to 7.6% across runs on `ibm_fez` and `ibm_kingston`) are real device noise: gate error, readout error and crosstalk. An ideal simulator would return exactly zero.
 
 ## How it works
 
