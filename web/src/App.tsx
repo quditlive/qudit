@@ -127,6 +127,21 @@ function AccountMenu() {
             )}
           </div>
 
+          {embedded && (
+            <div className="mx-5 mt-4 flex gap-2.5 rounded-xl border border-v/25 bg-v/5 px-3 py-2.5">
+              <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden className="mt-0.5 shrink-0 text-v">
+                <path d="M8 1.5l5 2v4c0 3.2-2.1 5.9-5 7-2.9-1.1-5-3.8-5-7v-4l5-2z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+              </svg>
+              <p className="text-xs leading-relaxed text-mute">
+                This wallet is created and secured by{" "}
+                <a href="https://privy.io" target="_blank" rel="noreferrer" className="text-fg underline decoration-dotted underline-offset-2 hover:text-v">
+                  Privy (privy.io)
+                </a>
+                , not by Qudit. Qudit never sees or stores your private key.
+              </p>
+            </div>
+          )}
+
           <div className="mt-4 grid grid-cols-2 gap-px border-t border-line bg-line">
             <a
               href={explorerAddress(chain, account)}
