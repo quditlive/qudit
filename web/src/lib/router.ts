@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 // Path routing (qudit.live/swap) on a static host. GitHub Pages serves every page from the
-// copies of index.html that scripts/spa.mjs writes per route, plus 404.html for deep links.
+// <route>.html copies of index.html that scripts/spa.mjs writes, plus 404.html for deep links.
 
 const subs = new Set<() => void>();
 const emit = () => subs.forEach((f) => f());
