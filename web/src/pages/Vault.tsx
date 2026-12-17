@@ -17,7 +17,7 @@ import {
 import { findKeyIndex, pkHash, randomSeed, recoveryConfigHash, recoveryMessage, signApproval, vaultDigest, type VaultCall } from "@shared/wots";
 import { keygenFromSeed, sign as slhSign, verify as slhVerify } from "@shared/slhdsa";
 import { Badge, Button, Card, Field, Input, Mono, PageHead, Stat, TextArea, TxNote, type TxState } from "../components/ui";
-import { Picker } from "../components/Picker";
+import { Picker, TokenIcon } from "../components/Picker";
 import { ABI } from "../lib/contracts";
 import { KNOWN_TOKENS, explorerAddress } from "../lib/chains";
 import { useWallet } from "../lib/wallet";
@@ -753,7 +753,7 @@ type OnChain = {
   eta: bigint;
 };
 
-type Asset = { symbol: string; address?: Address; decimals: number; balance: bigint; custom?: boolean };
+type Asset = { symbol: string; address?: Address; decimals: number; balance: bigint; custom?: boolean; stock?: boolean; logo?: string; logoDark?: boolean };
 
 function Dashboard({ session, commit, onLock }: { session: Session; commit: (s: Session) => void; onLock: () => void }) {
   const { record } = session;
@@ -904,7 +904,7 @@ function VaultView({ vault, session, commit, onLock }: { vault: Address; session
     if (s.deployed) setApprovalsState(pruneApprovals(chain.id, vault, s.signers));
     const known = KNOWN_TOKENS[chain.id] ?? [];
     const metas = await Promise.all(customTokens.map((t) => tokenMeta(publicClient, chain.id, t).catch(() => ({ address: t, symbol: "?", decimals: 18 }))));
-    const list = [...known.map((t) => ({ ...t, custom: false })), ...metas.map((m) => ({ address: m.address, symbol: m.symbol, decimals: m.decimals, custom: true }))];
+    const list = [...known.map((t) => ({ ...t, custom: false })), ...metas.map((m) => ({ address: m.address, symbol: m.symbol, decimals: m.decimals, custom: true, stock: false, logo: undefined, logoDark: undefined }))];
     // One multicall for every token balance (there are 200+ known stock tokens on mainnet).
     const [ethBal, res] = await Promise.all([
       publicClient.getBalance({ address: vault }),
@@ -912,7 +912,7 @@ function VaultView({ vault, session, commit, onLock }: { vault: Address; session
     ]);
     const withBal = list.map((t, i) => ({ ...t, balance: res[i].status === "success" ? (res[i].result as bigint) : 0n }));
     // Stock tokens only appear once the vault holds some; USDG, WETH and custom tokens always show.
-    setAssets([{ symbol: "ETH", decimals: 18, balance: ethBal }, ...withBal.filter((t) => t.custom || !("stock" in t && t.stock) || t.balance > 0n)]);
+    setAssets([{ symbol: "ETH", decimals: 18, balance: ethBal }, ...withBal.filter((t) => t.custom || !t.stock || t.balance > 0n)]);
     return s;
   }, [readOnchain, publicClient, chain.id, vault, customTokens]);
 
@@ -1177,7 +1177,8 @@ function VaultView({ vault, session, commit, onLock }: { vault: Address; session
           <div className="divide-y divide-line">
             {assets.map((a) => (
               <div key={a.address ?? a.symbol} className="flex items-center justify-between gap-2 py-2 text-sm">
-                <span className="text-mute">
+                <span className="flex min-w-0 items-center gap-2 text-mute">
+                  <TokenIcon symbol={a.symbol} logo={a.logo} logoDark={a.logoDark} stock={a.stock} size={20} />
                   {a.symbol}
                   {a.custom && (
                     <button

@@ -9,7 +9,10 @@ import { ABI } from "../../lib/contracts";
 import { useWallet } from "../../lib/wallet";
 import { errMsg } from "../../lib/format";
 import { FEEDS, returnStats, type Stats } from "../../lib/prices";
-import { rhMainnet } from "../../lib/chains";
+import { KNOWN_TOKENS, rhMainnet } from "../../lib/chains";
+import { TokenIcon } from "../../components/Picker";
+
+const LOGO = new Map(KNOWN_TOKENS[4663].map((t) => [t.symbol, t]));
 import { createPublicClient, http, type PublicClient } from "viem";
 import { JobList, encodeSpec, useJobs, useSend, type QuboSpec } from "./jobs";
 
@@ -136,8 +139,9 @@ export function Optimize() {
                     <button
                       key={f.symbol}
                       onClick={() => (setPicked(on ? picked.filter((s) => s !== f.symbol) : [...picked, f.symbol].slice(0, 10)), setStats(undefined), setPlan(undefined))}
-                      className={`rounded-md border px-2 py-1 font-mono text-xs ${on ? "border-q/50 bg-q/10 text-q" : "border-line-2 text-mute hover:text-fg"}`}
+                      className={`inline-flex items-center gap-1.5 rounded-md border py-1 pl-1 pr-2 font-mono text-xs ${on ? "border-q/50 bg-q/10 text-q" : "border-line-2 text-mute hover:text-fg"}`}
                     >
+                      <TokenIcon symbol={f.symbol} logo={LOGO.get(f.symbol)?.logo} logoDark={LOGO.get(f.symbol)?.logoDark} stock={f.symbol !== "ETH"} size={16} />
                       {f.symbol}
                     </button>
                   );

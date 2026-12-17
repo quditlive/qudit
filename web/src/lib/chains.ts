@@ -37,7 +37,7 @@ export type SupportedChain = typeof rhTestnet | typeof rhMainnet | typeof localD
 /** The local devnet is only offered by `npm run dev`. */
 export const CHAINS: readonly SupportedChain[] = import.meta.env.DEV ? [rhMainnet, rhTestnet, localDevnet] : [rhMainnet, rhTestnet];
 
-export type KnownToken = { symbol: string; address: Address; decimals: number; name?: string; stock?: boolean };
+export type KnownToken = { symbol: string; address: Address; decimals: number; name?: string; stock?: boolean; logo?: string; logoDark?: boolean };
 
 /**
  * Known mainnet ERC-20s: USDG and WETH (docs.robinhood.com/chain/contracts), then every Robinhood

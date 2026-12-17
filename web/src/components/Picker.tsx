@@ -240,19 +240,42 @@ export function Picker({ value, onChange, options, title, placeholder = "Choose�
 /** Colour dot for a network or asset option. */
 export const Dot = ({ className }: { className: string }) => <span className={`h-2 w-2 rounded-full ${className}`} />;
 
+/**
+ * Token mark: the company logo when there is one (stock logos are served from /tokens/, see web/scripts/rh-tokens.mjs),
+ * otherwise, or if the image fails, a tile with the first letters of the symbol.
+ */
+export function TokenIcon({ symbol, logo, logoDark, stock, size = 24 }: { symbol: string; logo?: string; logoDark?: boolean; stock?: boolean; size?: number }) {
+  const [broken, setBroken] = useState(false);
+  const box = { width: size, height: size };
+  if (logo && !broken)
+    return (
+      <img
+        src={logo}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        onError={() => setBroken(true)}
+        style={{ ...box, padding: Math.round(size / 8) }}
+        className={`shrink-0 rounded-full object-contain ring-1 ring-white/10 ${logoDark ? "bg-[#1c2130]" : "bg-white"}`}
+      />
+    );
+  return (
+    <span
+      style={{ ...box, fontSize: Math.max(8, Math.round(size * 0.37)) }}
+      className={`flex shrink-0 items-center justify-center rounded-full font-mono font-medium ${stock ? "bg-v/15 text-v" : "bg-q/15 text-q"}`}
+    >
+      {symbol.slice(0, size >= 28 ? 4 : 3)}
+    </span>
+  );
+}
+
 /** Picker option for a known ERC-20: symbol, company name and short address, searchable by all three. */
-export function tokenOption(t: { symbol: string; address: string; name?: string; stock?: boolean }): PickerOption {
+export function tokenOption(t: { symbol: string; address: string; name?: string; stock?: boolean; logo?: string; logoDark?: boolean }): PickerOption {
   return {
     value: t.address,
     label: t.symbol,
     sub: `${t.name ? `${t.name} · ` : ""}${t.address.slice(0, 6)}…${t.address.slice(-4)}`,
     search: `${t.symbol} ${t.name ?? ""} ${t.address}`,
-    icon: (
-      <span
-        className={`flex h-6 w-6 items-center justify-center rounded-md font-mono text-[9px] font-medium ${t.stock ? "bg-v/15 text-v" : "bg-q/15 text-q"}`}
-      >
-        {t.symbol.slice(0, 4)}
-      </span>
-    ),
+    icon: <TokenIcon symbol={t.symbol} logo={t.logo} logoDark={t.logoDark} stock={t.stock} />,
   };
 }
