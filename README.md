@@ -141,7 +141,7 @@ A job spec is stored on chain as a data URI, so no off-chain storage is needed:
 
 `specHash = keccak256(specJson)` binds the job to its exact text. The result carries the counts, the IBM job id, the physical qubits used, the CZ count after routing and a hash of the ISA circuit that was executed.
 
-Rewards can be ETH or any ERC-20, for example USDG on mainnet. The node currently solves ETH-reward jobs only.
+Rewards can be ETH or any ERC-20. The node claims ETH jobs and, on mainnet, $QUDIT jobs (`0x03F1Bd3238b63688b8177a148bF834DabcC1F25a`, listed as `QUDIT` in `shared/deployments/4663.json`). The bond is pulled in the reward token, so the node checks its $QUDIT balance before doing any IBM work, approves the market once, then claims; a job it cannot bond yet stays open. `SOLVER_MIN_REWARD_QUDIT` (default 1,000) sets the smallest $QUDIT reward it takes. Every heartbeat publishes the accepted tokens and minimums in the node's `NodeRegistry` metadata (`accepts`), which the app reads to warn before posting a job no node will claim.
 
 ### Transpiler (`shared/transpile.ts`)
 

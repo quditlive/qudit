@@ -5,11 +5,11 @@
 // Non-blocking: each tick only polls job status, so a long IBM queue never stalls the node.
 import fs from "node:fs";
 import path from "node:path";
-import { keccak256, toBytes, zeroAddress } from "viem";
+import { erc20Abi, formatUnits, keccak256, maxUint256, toBytes, zeroAddress } from "viem";
 import { parseQasm, type Circuit } from "../../shared/qsim.ts";
 import { transpile, samplesToCounts, type IsaResult } from "../../shared/transpile.ts";
 import { bestFromCounts, optimizeAngles, qaoaCircuit, validateQubo, type Qubo } from "../../shared/qaoa.ts";
-import type { Config } from "./config.ts";
+import type { Config, SolverToken } from "./config.ts";
 import type { IbmClient } from "./ibm/client.ts";
 
 const OPEN = 1, CLAIMED = 2, SUBMITTED = 3;
@@ -109,6 +109,7 @@ export class Solver {
   private cfg: Config;
   private ibm: IbmClient;
   private skip = new Set<string>();
+  private lowFunds = new Set<string>();
   private cursorFile: string;
   private stateFile: string;
   private cursor = 0n;
@@ -199,8 +200,15 @@ export class Solver {
       this.skip.add(String(id));
       console.log(`[solver] skip job #${id}: ${why}`);
     };
-    if (j.token !== zeroAddress) return reject("ERC-20 rewards not enabled in this node yet");
-    if (j.reward < this.cfg.solverMinReward) return reject("reward below SOLVER_MIN_REWARD");
+    const tok = j.token === zeroAddress ? undefined : this.cfg.solverTokens[j.token.toLowerCase()];
+    if (j.token !== zeroAddress && !tok) return reject(`reward token ${j.token} is not accepted by this node`);
+    if (tok ? j.reward < tok.minReward : j.reward < this.cfg.solverMinReward)
+      return reject(`reward below this node's minimum (${tok ? `${formatUnits(tok.minReward, tok.decimals)} ${tok.symbol}` : "SOLVER_MIN_REWARD"})`);
+    const bps = BigInt((await this.cfg.pub.readContract({ ...this.market, functionName: "bondBps" })) as number);
+    const bond = (j.reward * bps) / 10_000n;
+    // ERC-20 job: the bond is pulled in the reward token, so hold it and approve the market first.
+    // Checked before any IBM call; an unfunded job stays open and is retried once the wallet is topped up.
+    if (tok && !(await this.ensureToken(tok, bond))) return;
     const uri = (await this.cfg.pub.readContract({ ...this.market, functionName: "specURI", args: [id] })) as string;
     const spec = fromDataUri(uri);
     if (!spec) return reject("spec is not a Qudit data URI");
@@ -221,11 +229,32 @@ export class Solver {
     }
     if (planned.isa.czCount > this.cfg.solverMaxCz) return reject(`${planned.isa.czCount} CZ gates after routing > SOLVER_MAX_CZ (output would be noise)`);
 
-    const bps = BigInt((await this.cfg.pub.readContract({ ...this.market, functionName: "bondBps" })) as number);
-    const bond = (j.reward * bps) / 10_000n;
-    const h = await this.write("claim", [id], bond);
-    console.log(`[solver] claimed job #${id} (bond ${bond} wei) ${h}`);
+    const h = await this.write("claim", [id], tok ? 0n : bond);
+    console.log(`[solver] claimed job #${id} (bond ${tok ? `${formatUnits(bond, tok.decimals)} ${tok.symbol}` : `${bond} wei`}) ${h}`);
     await this.start(id, job, planned);
+  }
+
+  /** True when this node holds `bond` of the token and the market may pull it. Approves once, unlimited. */
+  private async ensureToken(tok: SolverToken, bond: bigint): Promise<boolean> {
+    const { pub, wallet, account, chain } = this.cfg;
+    const t = { address: tok.address, abi: erc20Abi } as const;
+    const bal = await pub.readContract({ ...t, functionName: "balanceOf", args: [account.address] });
+    if (bal < bond) {
+      const key = `${tok.address}:${bond}`;
+      if (!this.lowFunds.has(key)) {
+        this.lowFunds.add(key);
+        console.error(`[solver] need ${formatUnits(bond, tok.decimals)} ${tok.symbol} for the bond, wallet holds ${formatUnits(bal, tok.decimals)}; job left open`);
+      }
+      return false;
+    }
+    const allowance = await pub.readContract({ ...t, functionName: "allowance", args: [account.address, this.market.address] });
+    if (allowance < bond) {
+      const hash = await wallet.writeContract({ ...t, functionName: "approve", args: [this.market.address, maxUint256], account, chain });
+      const r = await pub.waitForTransactionReceipt({ hash });
+      if (r.status !== "success") throw new Error(`approve ${tok.symbol} reverted ${hash}`);
+      console.log(`[solver] approved the market to pull ${tok.symbol} bonds ${hash}`);
+    }
+    return true;
   }
 
   private async start(id: bigint, job?: JobPlan, planned?: { backend: string; isa: IsaResult }, attempts = 0) {

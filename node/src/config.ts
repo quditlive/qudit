@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { createPublicClient, createWalletClient, defineChain, http, parseEther, type Abi, type Address, type Hex } from "viem";
+import { createPublicClient, createWalletClient, defineChain, http, parseEther, parseUnits, type Abi, type Address, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { cisco } from "./entropy/cisco.ts";
 import { ibmEntropy } from "./entropy/ibm.ts";
@@ -36,6 +36,7 @@ export function loadConfig() {
     fromBlock: string;
     QuantumRandomOracle: Address;
     QuantumComputeMarket: Address;
+    QUDIT?: Address;
   };
   const abi = (n: string) => JSON.parse(fs.readFileSync(path.join(sharedDir, "abi", `${n}.json`), "utf8")) as Abi;
 
@@ -77,6 +78,18 @@ export function loadConfig() {
   }
   const source = firstOf(sources);
 
+  // ERC-20 rewards this solver accepts, keyed by lowercase address. $QUDIT is accepted on chains whose
+  // deployment file lists it, unless SOLVER_ACCEPT_QUDIT=false. The bond is posted in the same token.
+  const solverTokens: Record<string, SolverToken> = {};
+  if (deployment.QUDIT && env("SOLVER_ACCEPT_QUDIT", "true") !== "false") {
+    solverTokens[deployment.QUDIT.toLowerCase()] = {
+      address: deployment.QUDIT,
+      symbol: "QUDIT",
+      decimals: 18,
+      minReward: parseUnits(env("SOLVER_MIN_REWARD_QUDIT", "1000")!, 18),
+    };
+  }
+
   const roles = new Set(env("ROLES", "provider,solver")!.split(",").map((s) => s.trim()));
   const dataDir = path.join(root, "data", String(net.id));
   fs.mkdirSync(path.join(dataDir, "batches"), { recursive: true });
@@ -96,6 +109,7 @@ export function loadConfig() {
     batchSize: Number(env("BATCH_SIZE", "64")),
     lowWater: Number(env("LOW_WATER", "8")),
     solverMinReward: parseEther(env("SOLVER_MIN_REWARD", "0")!),
+    solverTokens,
     solverMaxQubits: Number(env("SOLVER_MAX_QUBITS", "20")),
     solverMaxShots: Number(env("SOLVER_MAX_SHOTS", "20000")),
     solverMaxCz: Number(env("SOLVER_MAX_CZ", "1500")),
@@ -111,3 +125,4 @@ function die(k: string): never {
 }
 
 export type Config = ReturnType<typeof loadConfig>;
+export type SolverToken = { address: Address; symbol: string; decimals: number; minReward: bigint };

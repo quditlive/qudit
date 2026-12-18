@@ -9,7 +9,7 @@ import type { Config } from "./config.ts";
 import type { BackendReport } from "./ibm/client.ts";
 
 const sharedDir = path.resolve(import.meta.dirname, "..", "..", "shared");
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 
 /** Compact form keeps calldata small: [name, qubits, online, queue, ro, cz, sx, t1us, t2us]. */
 export type CompactBackend = [string, number, 0 | 1, number, number | null, number | null, number | null, number | null, number | null];
@@ -58,6 +58,15 @@ export class Registrar {
       version: VERSION,
       provider: "ibm-quantum-open-plan",
       backends,
+      // Job rewards this solver claims: ETH plus any ERC-20 it is configured for, with the minimum (base units).
+      ...(this.roles & 2
+        ? {
+            accepts: [
+              { token: "ETH", min: this.cfg.solverMinReward.toString() },
+              ...Object.values(this.cfg.solverTokens).map((t) => ({ token: t.address, symbol: t.symbol, decimals: t.decimals, min: t.minReward.toString() })),
+            ],
+          }
+        : {}),
       at: Math.floor(Date.now() / 1000),
     });
   }

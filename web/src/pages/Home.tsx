@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { formatEther, type Address, type Hex } from "viem";
+import { erc20Abi, formatEther, formatUnits, type Address, type Hex } from "viem";
 import { QuditField } from "../components/landing/QuditField";
 import { Terminal } from "../components/landing/Terminal";
 import { IsoStack } from "../components/landing/IsoStack";
@@ -646,6 +646,129 @@ contract Raffle {
   );
 }
 
+// ------------------------------------------------------------------ $QUDIT pays for compute
+
+/** Mainnet figures for $QUDIT compute, read live: jobs paid in $QUDIT, escrow held, node minimum, bond. */
+function useQuditCompute() {
+  const [v, setV] = useState<{ jobs?: number; settled?: number; escrow?: bigint; min?: bigint; bondBps?: number; err?: string }>({});
+  useEffect(() => {
+    const d = deploymentFor(rhMainnet.id);
+    if (!d?.QUDIT) return;
+    const c = clientFor(rhMainnet);
+    const m = { address: d.QuantumComputeMarket, abi: ABI.market } as const;
+    let stop = false;
+    (async () => {
+      const [n, bps, escrow] = await Promise.all([
+        c.readContract({ ...m, functionName: "jobCount" }) as Promise<bigint>,
+        c.readContract({ ...m, functionName: "bondBps" }) as Promise<number>,
+        c.readContract({ address: d.QUDIT!, abi: erc20Abi, functionName: "balanceOf", args: [d.QuantumComputeMarket] }),
+      ]);
+      let jobs = 0, settled = 0;
+      for (let id = n - 1n; id >= 0n && id >= n - 200n; id--) {
+        const j = (await c.readContract({ ...m, functionName: "getJob", args: [id] })) as { token: Address; status: number };
+        if (j.token.toLowerCase() !== d.QUDIT!.toLowerCase()) continue;
+        jobs++;
+        if (j.status === 5) settled++;
+      }
+      let min: bigint | undefined;
+      if (d.NodeRegistry) {
+        const reg = { address: d.NodeRegistry, abi: ABI.registry } as const;
+        const count = (await c.readContract({ ...reg, functionName: "operatorCount" })) as bigint;
+        const ops = (await c.readContract({ ...reg, functionName: "operators", args: [0n, count] })) as Address[];
+        for (const op of ops) {
+          const node = (await c.readContract({ ...reg, functionName: "getNode", args: [op] })) as { metadata: string; stake: bigint };
+          if (node.stake === 0n) continue;
+          try {
+            for (const a of JSON.parse(node.metadata).accepts ?? [])
+              if (typeof a.token === "string" && a.token.toLowerCase() === d.QUDIT!.toLowerCase()) {
+                const x = BigInt(a.min);
+                if (min === undefined || x < min) min = x;
+              }
+          } catch {}
+        }
+      }
+      if (!stop) setV({ jobs, settled, escrow, min, bondBps: Number(bps) });
+    })().catch((e) => !stop && setV({ err: errMsg(e) }));
+    return () => {
+      stop = true;
+    };
+  }, []);
+  return v;
+}
+
+const qd = (x?: bigint) => (x === undefined ? undefined : Number(formatUnits(x, 18)).toLocaleString("en-US", { maximumFractionDigits: 2 }));
+
+const QUDIT_STEPS: [string, string][] = [
+  ["Approve", "Your wallet lets the market pull the exact reward. Nothing else."],
+  ["Post", "The reward sits in escrow with your circuit or QUBO. A solver bonds a share of it in $QUDIT to claim the job."],
+  ["Settle", "The job runs on IBM quantum hardware. The solver is paid when the result settles; if it misses the deadline, you take back the reward and its bond."],
+];
+
+function QuditCompute() {
+  const v = useQuditCompute();
+  const facts: [string, string | undefined, string][] = [
+    ["Jobs paid in $QUDIT", v.jobs === undefined ? undefined : String(v.jobs), v.settled === undefined ? "" : `${v.settled} settled`],
+    ["$QUDIT in escrow", qd(v.escrow), "held by the market contract now"],
+    ["Node minimum", v.min === undefined ? (v.jobs === undefined ? undefined : "—") : qd(v.min), v.min === undefined ? "no node has published one yet" : "$QUDIT per job, from NodeRegistry"],
+    ["Solver bond", v.bondBps === undefined ? undefined : `${v.bondBps / 100}%`, "of the reward, posted in $QUDIT"],
+  ];
+  return (
+    <section className="border-t border-line bg-ink">
+      <div className="mx-auto max-w-6xl px-5 py-24 md:py-32">
+        <div className="grid gap-12 lg:grid-cols-[1fr_1fr] lg:items-start">
+          <Reveal>
+            <Kicker>$QUDIT utility</Kicker>
+            <h2 className="mt-5 text-5xl font-medium leading-[1.02] tracking-[-0.03em] md:text-6xl">
+              Quantum compute, <span className="text-mute">paid in $QUDIT.</span>
+            </h2>
+            <p className="mt-6 max-w-md text-lg leading-relaxed text-mute">
+              Post a circuit or an optimization problem with the reward in $QUDIT. The same escrow contract that settles ETH jobs holds it until the
+              result is in.
+            </p>
+            <div className="mt-8 flex flex-wrap gap-3">
+              <a href="/compute?pay=qudit" className="rounded-lg bg-q px-5 py-2.5 text-sm font-medium text-ink hover:brightness-110">
+                Run a circuit in $QUDIT
+              </a>
+              <a href="/compute?tab=optimize&pay=qudit" className="rounded-lg border border-line-2 px-5 py-2.5 text-sm font-medium text-fg hover:border-mute">
+                Solve a QUBO in $QUDIT
+              </a>
+            </div>
+            <TokenCA className="mt-6" compact />
+          </Reveal>
+          <Reveal delay={100} className="min-w-0">
+            <div className="overflow-hidden rounded-2xl border border-line bg-panel">
+              <div className="flex items-center justify-between border-b border-line px-5 py-3 font-mono text-[11px] text-dim">
+                <span>Robinhood Chain · live</span>
+                <span className="text-q">QuantumComputeMarket</span>
+              </div>
+              <div className="grid grid-cols-2">
+                {facts.map(([k, val, sub], i) => (
+                  <div key={k} className={`px-5 py-5 ${i % 2 === 0 ? "border-r border-line" : ""} ${i < 2 ? "border-b border-line" : ""}`}>
+                    <div className="font-mono text-[10px] uppercase tracking-[0.16em] text-dim">{k}</div>
+                    <div className="mt-2">
+                      <Num v={val} err={v.err} className="text-3xl" />
+                    </div>
+                    <div className="mt-1 text-xs text-dim">{sub}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <ol className="mt-6">
+              {QUDIT_STEPS.map(([t, b], i) => (
+                <li key={t} className="grid grid-cols-[2.5rem_5.5rem_1fr] items-baseline gap-2 border-t border-line py-4">
+                  <span className="font-mono text-xs text-q">0{i + 1}</span>
+                  <span className="font-medium">{t}</span>
+                  <span className="text-[14px] leading-relaxed text-mute">{b}</span>
+                </li>
+              ))}
+            </ol>
+          </Reveal>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function Closing() {
   return (
     <section className="bg-ink">
@@ -685,6 +808,7 @@ export function Home() {
       <WhyRobinhood />
       <TwoNetworks />
       <HowItWorks />
+      <QuditCompute />
       <Builders />
       <Closing />
     </div>

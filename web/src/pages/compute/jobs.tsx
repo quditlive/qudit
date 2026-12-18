@@ -7,8 +7,9 @@ import { Badge, Button, Card, Mono } from "../../components/ui";
 import { Histogram } from "../../components/Histogram";
 import { ABI, JOB_STATUS } from "../../lib/contracts";
 import { useWallet } from "../../lib/wallet";
-import { ago, errMsg, eth, fromDataUri, short, toDataUri } from "../../lib/format";
+import { ago, errMsg, fromDataUri, short, toDataUri } from "../../lib/format";
 import type { TxState } from "../../components/ui";
+import { isQudit, rewardLabel } from "./reward";
 
 export type QasmSpec = { v: 1; kind?: "qasm"; qasm: string; shots: number; backend: "qpu" };
 export type QuboSpec = { v: 1; kind: "qubo"; qubo: Qubo; p: number; shots: number; backend: "qpu"; title?: string };
@@ -126,7 +127,7 @@ export function useSend(onDone?: () => void) {
 }
 
 export function JobCard({ j, window: window_, onAct }: { j: JobRow; window: bigint; onAct: (fn: string, id: bigint) => void }) {
-  const { account } = useWallet();
+  const { account, deployment } = useWallet();
   const status = JOB_STATUS[j.status];
   const now = BigInt(Math.floor(Date.now() / 1000));
   const mine = account && j.requester.toLowerCase() === account.toLowerCase();
@@ -139,7 +140,7 @@ export function JobCard({ j, window: window_, onAct }: { j: JobRow; window: bigi
         <Badge tone={STATUS_TONE[status]}>{status}</Badge>
         <Badge tone={qubo ? "v" : "mute"}>{qubo ? `QUBO · QAOA p=${qubo.p}` : "circuit"}</Badge>
         {j.programId > 0n && <Badge tone="q">program {String(j.programId)}</Badge>}
-        <span className="text-sm text-mute">{j.token === zeroAddress ? `${eth(j.reward)} ETH` : `token ${short(j.token)}`}</span>
+        <span className={`text-sm ${isQudit(deployment, j.token) ? "text-q" : "text-mute"}`}>{rewardLabel(deployment, j.token, j.reward)}</span>
         {j.spec && <span className="text-xs text-dim">{j.spec.shots} shots</span>}
         <span className="text-xs text-dim">by {short(j.requester)}</span>
         {j.solver !== zeroAddress && <span className="text-xs text-dim">solver {short(j.solver)}</span>}

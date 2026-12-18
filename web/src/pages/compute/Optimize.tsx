@@ -1,7 +1,6 @@
 // QUBO optimisation on quantum hardware with QAOA. Flagship use: pick a basket of Robinhood stock
 // tokens from real Chainlink price history (Markowitz mean–variance as a QUBO).
 import { useMemo, useState } from "react";
-import { parseEther, zeroAddress } from "viem";
 import { bruteForce, optimizeAngles, portfolioQubo, qaoaProbabilities, keyFromBits, type Qubo } from "@shared/qaoa";
 import { Badge, Button, Card, Field, Input, Mono, NotDeployed, TextArea, TxNote } from "../../components/ui";
 import { Histogram } from "../../components/Histogram";
@@ -15,6 +14,7 @@ import { TokenIcon } from "../../components/Picker";
 const LOGO = new Map(KNOWN_TOKENS[4663].map((t) => [t.symbol, t]));
 import { createPublicClient, http, type PublicClient } from "viem";
 import { JobList, encodeSpec, useJobs, useSend, type QuboSpec } from "./jobs";
+import { RewardField, postWithReward, useReward } from "./reward";
 
 const mainnetClient = createPublicClient({ chain: rhMainnet, transport: http() }) as PublicClient;
 
@@ -36,7 +36,7 @@ const EXAMPLE: Qubo = {
 };
 
 export function Optimize() {
-  const { deployment, account } = useWallet();
+  const { deployment, account, publicClient } = useWallet();
   const [mode, setMode] = useState<"portfolio" | "custom">("portfolio");
   const [picked, setPicked] = useState<string[]>(["TSLA", "NVDA", "AAPL", "MSFT", "SPY", "QQQ"]);
   const [budget, setBudget] = useState(3);
@@ -48,7 +48,7 @@ export function Optimize() {
   const [custom, setCustom] = useState(JSON.stringify(EXAMPLE, null, 1));
   const [p, setP] = useState(1);
   const [shots, setShots] = useState(2000);
-  const [reward, setReward] = useState("0.002");
+  const reward = useReward({ eth: "0.002", qudit: "1000" });
   const [plan, setPlan] = useState<{ qubo: Qubo; opt: ReturnType<typeof bruteForce>; angles: ReturnType<typeof optimizeAngles>; ideal: Record<string, number>; ms: number }>();
   const { jobs, window: w, reload } = useJobs({ limit: 30 });
   const { tx, send } = useSend(reload);
@@ -101,11 +101,8 @@ export function Optimize() {
     if (!plan || !deployment) return;
     const spec: QuboSpec = { v: 1, kind: "qubo", qubo: plan.qubo, p, shots, backend: "qpu", title: mode === "portfolio" ? `Portfolio ${budget} of ${picked.join(",")}` : "Custom QUBO" };
     const { specHash, uri } = encodeSpec(spec);
-    const value = parseEther(reward || "0");
     const deadline = BigInt(Math.floor(Date.now() / 1000) + 24 * 3600);
-    send("Post QUBO job", (wc) =>
-      wc.writeContract({ address: deployment.QuantumComputeMarket, abi: ABI.market, functionName: "postJob", args: [zeroAddress, value, specHash, uri, deadline], value }),
-    );
+    postWithReward(send, { deployment, publicClient, account }, reward, { specHash, uri, deadline });
   };
 
   const act = (fn: string, id: bigint) =>
@@ -242,15 +239,12 @@ export function Optimize() {
               <NotDeployed />
             ) : (
               <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-3">
-                  <Field label="Shots">
+                <Field label="Shots">
                     <Input type="number" min={100} max={20000} value={shots} onChange={(e) => setShots(Number(e.target.value))} />
-                  </Field>
-                  <Field label="Reward (ETH)">
-                    <Input value={reward} onChange={(e) => setReward(e.target.value)} />
-                  </Field>
-                </div>
-                <Button onClick={post} disabled={!plan || tx.status === "pending"} className="w-full">
+                </Field>
+                <RewardField r={reward} />
+                {reward.problem && account && <p className="text-xs text-warn">{reward.problem}</p>}
+                <Button onClick={post} disabled={!plan || !!reward.problem || tx.status === "pending"} className="w-full">
                   {account ? "Post QUBO job" : "Connect wallet & post"}
                 </Button>
                 <TxNote tx={tx} />

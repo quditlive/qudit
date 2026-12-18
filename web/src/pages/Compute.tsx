@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from "react";
-import { parseEther, zeroAddress } from "viem";
 import { PRESETS, distribution, parseQasm, sample, toQasm3, type Counts } from "@shared/qsim";
 import { Button, Card, Field, Input, NotDeployed, PageHead, TextArea, TxNote } from "../components/ui";
 import { Histogram } from "../components/Histogram";
@@ -8,6 +7,7 @@ import { ABI } from "../lib/contracts";
 import { useWallet } from "../lib/wallet";
 import { navigate, useQuery } from "../lib/router";
 import { JobList, encodeSpec, useJobs, useSend, type QasmSpec } from "./compute/jobs";
+import { RewardField, postWithReward, useReward } from "./compute/reward";
 import { Optimize } from "./compute/Optimize";
 import { Programs } from "./compute/Programs";
 import { Backends } from "./compute/Backends";
@@ -32,7 +32,7 @@ export function Compute() {
   return (
     <div>
       <PageHead kicker="01 · Compute" title="Quantum cloud, settled on chain">
-        Run circuits and optimisation problems on IBM quantum hardware and pay from your wallet. Rewards sit in escrow until a bonded solver
+        Run circuits and optimisation problems on IBM quantum hardware and pay in ETH or $QUDIT. Rewards sit in escrow until a bonded solver
         returns measured results with the IBM job id. Developers publish reusable programs and earn a royalty on every run.
       </PageHead>
       <div className="mb-6 flex gap-1 overflow-x-auto border-b border-line">
@@ -56,12 +56,12 @@ export function Compute() {
 }
 
 function Playground() {
-  const { deployment, account } = useWallet();
+  const { deployment, account, publicClient } = useWallet();
   const [preset, setPreset] = useState("bell");
   const [src, setSrc] = useState(PRESETS.bell.qasm);
   const [shots, setShots] = useState(1024);
   const [sim, setSim] = useState<{ counts: Counts; exact: Record<string, number>; ms: number } | null>(null);
-  const [reward, setReward] = useState("0.001");
+  const reward = useReward({ eth: "0.001", qudit: "1000" });
   const [hours, setHours] = useState(24);
   const { jobs, window: w, reload } = useJobs();
   const { tx, send } = useSend(reload);
@@ -86,11 +86,8 @@ function Playground() {
     if (!parsed.circuit || !deployment) return;
     const spec: QasmSpec = { v: 1, qasm: toQasm3(parsed.circuit), shots, backend: "qpu" };
     const { specHash, uri } = encodeSpec(spec);
-    const value = parseEther(reward || "0");
     const deadline = BigInt(Math.floor(Date.now() / 1000) + hours * 3600);
-    send("Post job", (wc) =>
-      wc.writeContract({ address: deployment.QuantumComputeMarket, abi: ABI.market, functionName: "postJob", args: [zeroAddress, value, specHash, uri, deadline], value }),
-    );
+    postWithReward(send, { deployment, publicClient, account }, reward, { specHash, uri, deadline });
   };
 
   const act = (fn: string, id: bigint) =>
@@ -153,19 +150,16 @@ function Playground() {
               <NotDeployed />
             ) : (
               <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-3">
-                  <Field label="Reward (ETH)">
-                    <Input value={reward} onChange={(e) => setReward(e.target.value)} />
-                  </Field>
-                  <Field label="Deadline (hours)">
-                    <Input type="number" min={1} value={hours} onChange={(e) => setHours(Math.max(1, Number(e.target.value)))} />
-                  </Field>
-                </div>
+                <RewardField r={reward} />
+                <Field label="Deadline (hours)">
+                  <Input type="number" min={1} value={hours} onChange={(e) => setHours(Math.max(1, Number(e.target.value)))} />
+                </Field>
                 <p className="rounded-md border border-q/30 bg-q/5 px-3 py-2 text-xs text-mute">
                   Runs on IBM quantum hardware (Heron, 156 qubits). The solver transpiles your circuit to the device's native gates and publishes the IBM
                   job id. See the Backends tab for live queue and calibration.
                 </p>
-                <Button onClick={postJob} disabled={!parsed.circuit || tx.status === "pending"} className="w-full">
+                {reward.problem && account && <p className="text-xs text-warn">{reward.problem}</p>}
+                <Button onClick={postJob} disabled={!parsed.circuit || !!reward.problem || tx.status === "pending"} className="w-full">
                   {account ? "Post job" : "Connect wallet & post job"}
                 </Button>
                 <TxNote tx={tx} />

@@ -42,6 +42,8 @@ export type Deployment = {
   NodeRegistry?: Address;
   QuditInterference?: Address;
   QuditFaucet?: Address;
+  /** $QUDIT token. Listed where solver nodes accept it as a compute job reward (mainnet). */
+  QUDIT?: Address;
 };
 
 /** First block to scan for oracle events. */

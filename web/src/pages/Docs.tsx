@@ -91,7 +91,8 @@ drandValue = sha256(signature of round)   // round = the first one after the req
         <Section id="compute" title="Compute market">
           <p>
             A job is an OpenQASM 3 circuit (or a QUBO, below) plus shots, stored on chain as a data URI with its keccak hash. The requester escrows a reward
-            in ETH or any ERC-20. A solver claims it with a 10% bond, transpiles the circuit to the device (decomposition, low-readout-error layout, SWAP
+            in ETH or any ERC-20; on mainnet the Qudit node claims ETH and $QUDIT jobs and lists its minimums in its NodeRegistry entry. A solver claims a job
+            with a 10% bond in the reward token, transpiles the circuit to the device (decomposition, low-readout-error layout, SWAP
             routing, rz/sx/x/cz basis), runs it with the Qiskit Runtime Sampler, and submits counts plus the IBM job id, physical qubits, CZ count and ISA
             hash. After the challenge window anyone can finalize; the requester can accept early or dispute to the arbiter. A solver that misses the
             deadline loses its bond to the requester.
