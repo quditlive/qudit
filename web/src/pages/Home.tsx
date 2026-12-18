@@ -10,7 +10,7 @@ import { rhMainnet, rhTestnet, type SupportedChain } from "../lib/chains";
 import { buildScript, type Feature, type Line } from "../lib/landing";
 import { clientFor, useWallet } from "../lib/wallet";
 import { errMsg } from "../lib/format";
-import { REPO_URL } from "../App";
+import { REPO_URL, X_URL } from "../App";
 
 // ------------------------------------------------------------------ helpers
 
@@ -660,6 +660,9 @@ function Closing() {
             </a>
             <a href={REPO_URL} target="_blank" rel="noreferrer" className="rounded-lg border border-line-2 px-5 py-2.5 text-sm font-medium text-fg hover:border-mute">
               Read the code
+            </a>
+            <a href={X_URL} target="_blank" rel="noreferrer" className="rounded-lg border border-line-2 px-5 py-2.5 text-sm font-medium text-fg hover:border-mute">
+              Follow on X
             </a>
           </div>
         </Reveal>

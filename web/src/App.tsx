@@ -34,6 +34,7 @@ function useRoute() {
 }
 
 export const REPO_URL = "https://github.com/quditlive/qudit";
+export const X_URL = "https://x.com/quditlive";
 
 function Logo() {
   return (
@@ -206,6 +207,17 @@ function Header({ route }: { route: string }) {
         <div className="ml-auto flex items-center gap-2">
           <LiveBadge />
           <a
+            href={X_URL}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Qudit on X"
+            className="hidden rounded-lg border border-line-2 p-1.5 text-mute transition hover:text-fg sm:block"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+              <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" />
+            </svg>
+          </a>
+          <a
             href={REPO_URL}
             target="_blank"
             rel="noreferrer"
@@ -274,7 +286,7 @@ function MobileNav({ route }: { route: string }) {
 const FOOTER: [string, [string, string][]][] = [
   ["Protocol", [["/compute", "Compute"], ["/random", "Randomness"], ["/vault", "Vault"], ["/swap", "Swap"], ["/streams", "Streams"]]],
   ["Network", [["/network", "Nodes"], ["/explorer", "Explorer"], ["/faucet", "Testnet faucet"], ["/docs", "Docs"]]],
-  ["Project", [[REPO_URL, "GitHub"], [`${REPO_URL}#deployments`, "Contract addresses"], [`${REPO_URL}/blob/main/LICENSE`, "MIT license"]]],
+  ["Project", [[X_URL, "X (Twitter)"], [REPO_URL, "GitHub"], [`${REPO_URL}#deployments`, "Contract addresses"], [`${REPO_URL}/blob/main/LICENSE`, "MIT license"]]],
 ];
 
 function Footer({ home }: { home: boolean }) {
