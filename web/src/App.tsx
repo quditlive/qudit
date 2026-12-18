@@ -13,6 +13,7 @@ import { Swap } from "./pages/Swap";
 import { Streams } from "./pages/Streams";
 import { Explorer } from "./pages/Explorer";
 import { Faucet } from "./pages/Faucet";
+import { TokenCA } from "./components/TokenCA";
 import { LiveBadge } from "./components/Live";
 import { usePath } from "./lib/router";
 import { Dot, Picker } from "./components/Picker";
@@ -299,6 +300,7 @@ function Footer({ home }: { home: boolean }) {
             Open-source quantum infrastructure for Robinhood Chain. Experimental, unaudited software. Independent project, not affiliated with Robinhood
             Markets, Inc., IBM or any hardware provider.
           </p>
+          <TokenCA className="mt-5" compact />
         </div>
         {FOOTER.map(([title, links], i) => (
           <div key={title}>

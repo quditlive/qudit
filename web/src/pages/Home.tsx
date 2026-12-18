@@ -11,6 +11,7 @@ import { buildScript, type Feature, type Line } from "../lib/landing";
 import { clientFor, useWallet } from "../lib/wallet";
 import { errMsg } from "../lib/format";
 import { REPO_URL, X_URL } from "../App";
+import { TokenCA } from "../components/TokenCA";
 
 // ------------------------------------------------------------------ helpers
 
@@ -118,6 +119,7 @@ function Hero() {
             Watch it run
           </a>
         </div>
+        <TokenCA className="mt-8" />
       </div>
     </section>
   );
@@ -665,6 +667,7 @@ function Closing() {
               Follow on X
             </a>
           </div>
+          <TokenCA className="mt-6" />
         </Reveal>
       </div>
     </section>
